@@ -2,7 +2,15 @@
 
 use App;
 use Illuminate\Contracts\Http\Kernel;
+use Renick\Matomo\Classes\Dashboard\MatomoDataSource;
+use Renick\Matomo\Classes\MatomoClient;
 use Renick\Matomo\Classes\MatomoMiddleware;
+use Renick\Matomo\Classes\Pages\VisitsColumn;
+use Renick\Matomo\Console\FetchPages;
+use Renick\Matomo\ContentFields\RecordVisitsField;
+use Renick\Matomo\FormWidgets\FetchStatus;
+use Renick\Matomo\FormWidgets\RecordVisits;
+use Renick\Matomo\FormWidgets\TokenInput;
 use Renick\Matomo\Models\Settings;
 use Renick\Matomo\ReportWidgets\BrowserOverview;
 use Renick\Matomo\ReportWidgets\CampaignOverview;
@@ -13,8 +21,27 @@ use System\Classes\SettingsManager;
 
 class Plugin extends PluginBase
 {
+    public function register(): void
+    {
+        $this->registerConsoleCommand('renick.matomo.fetch_pages', FetchPages::class);
+    }
+
+    public function registerSchedule($schedule): void
+    {
+        $schedule->command('renick:matomo:fetch-pages')->dailyAt('04:50')
+            ->when(static fn () => MatomoClient::fromSettings()->isComplete())
+            // It can take minutes, and other tasks should not wait for it
+            ->runInBackground();
+    }
+
     public function boot(): void
     {
+        // As the last ones, so they also see fields and columns that other plugins add
+        $this->app->booted(static function () {
+            RecordVisits::subscribe();
+            VisitsColumn::subscribe();
+        });
+
         // ToDo: cache the settings within memory (at least support for this ;-))
         $settings = Settings::instance();
 
@@ -60,6 +87,12 @@ class Plugin extends PluginBase
                 'label' => 'renick.matomo::lang.permissions.report_widgets.label',
                 'roles' => ['developer'],
             ],
+            'renick.matomo.permissions.page_numbers' => [
+                'tab'   => 'renick.matomo::lang.permissions.tab',
+                'label' => 'renick.matomo::lang.permissions.page_numbers.label',
+                'comment' => 'renick.matomo::lang.permissions.page_numbers.comment',
+                'roles' => ['developer', 'publisher'],
+            ],
             'renick.matomo.permissions.manage_settings' => [
                 'tab'   => 'renick.matomo::lang.permissions.tab',
                 'label' => 'renick.matomo::lang.permissions.manage_settings.label',
@@ -73,6 +106,50 @@ class Plugin extends PluginBase
         return [
             'Renick\Matomo\Components\MatomoJs' => 'matomojs',
             'Renick\Matomo\Components\MTagJs' => 'mtagjs',
+        ];
+    }
+
+    public function registerFormWidgets()
+    {
+        return [
+            RecordVisits::class => RecordVisits::TYPE,
+            TokenInput::class => 'matomotoken',
+            FetchStatus::class => 'matomofetch',
+        ];
+    }
+
+    public function registerListColumnTypes()
+    {
+        return [
+            VisitsColumn::TYPE => [VisitsColumn::class, 'cell'],
+        ];
+    }
+
+    /** For Tailor, which never writes this field. */
+    public function registerContentFields()
+    {
+        return [
+            RecordVisitsField::class => RecordVisits::TYPE,
+        ];
+    }
+
+    /** Asked for by the dashboard of October 4.4, older versions do not know it. */
+    public function registerDashboards()
+    {
+        if (!Settings::instance()->report_widgets_enabled) {
+            return [];
+        }
+
+        return [
+            'dataSources' => [
+                MatomoDataSource::class => [
+                    'label' => 'renick.matomo::lang.dashboard.source',
+                    'permissions' => ['renick.matomo.permissions.report_widgets'],
+                ],
+            ],
+            'dashboards' => [
+                'matomo' => '$/renick/matomo/dashboards/matomo.yaml',
+            ],
         ];
     }
 

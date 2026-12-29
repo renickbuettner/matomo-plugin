@@ -4,6 +4,7 @@ use Backend\Classes\Controller;
 use Cache;
 use Dashboard\Classes\DashReport;
 use Http;
+use Renick\Matomo\Classes\Compat\Html;
 use Renick\Matomo\ReportWidgets\BrowserOverview;
 use Renick\Matomo\ReportWidgets\CampaignOverview;
 use Renick\Matomo\ReportWidgets\MostVisitedPages;
@@ -24,7 +25,10 @@ class WidgetsTest extends MatomoTestCase
 
     private function widget(string $class, array $properties = [])
     {
-        return new $class(new Controller(), $this->createMock(DashReport::class), $properties);
+        // Since October 4 a report widget also gets its place on the dashboard
+        $place = class_exists(DashReport::class) ? [$this->createMock(DashReport::class)] : [];
+
+        return new $class(new Controller(), ...array_merge($place, [$properties]));
     }
 
     public static function widgetClasses(): array
@@ -165,6 +169,16 @@ class WidgetsTest extends MatomoTestCase
 
         $this->assertStringNotContainsString('<script>alert(1)</script>', $html);
         $this->assertStringContainsString('&lt;script&gt;', $html);
+    }
+
+    public function testOnlyWebAddressesBecomeLinks(): void
+    {
+        foreach (["javascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "\x01javascript:alert(1)", ' data:text/html,x', 'news', ''] as $address) {
+            $this->assertSame('', Html::safeUrl($address), json_encode($address));
+        }
+        foreach (['https://example.invalid/a?b=1', 'HTTP://example.invalid', '//example.invalid/a', '/a'] as $address) {
+            $this->assertSame($address, Html::safeUrl($address));
+        }
     }
 
     public function testMatomoDataIsEscapedInTheWidgets(): void

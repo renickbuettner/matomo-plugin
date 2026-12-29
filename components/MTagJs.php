@@ -8,7 +8,7 @@ class MTagJs extends ComponentBase
 {
     private $settings;
 
-    public function __construct(CodeBase $cmsObject = null, $properties = [])
+    public function __construct(?CodeBase $cmsObject = null, $properties = [])
     {
         $this->settings = Settings::instance();
         parent::__construct($cmsObject, $properties);
@@ -24,13 +24,19 @@ class MTagJs extends ComponentBase
 
     public function remoteUrl(): string
     {
-        $url = (string) ($this->settings->remote_url ?? "");
+        $url = trim((string) ($this->settings->remote_url ?? ""));
         return $url === "" || substr($url, -1) === "/" ? $url : "{$url}/";
     }
 
     public function containerId(): string
     {
-        return $this->settings->container_id ?? "";
+        return trim((string) ($this->settings->container_id ?? ""));
+    }
+
+    /** Without an address and a container there is nothing to load. */
+    public function isReady(): bool
+    {
+        return $this->remoteUrl() !== '' && $this->containerId() !== '';
     }
 
     public function isLoggedInAdmin(): bool {

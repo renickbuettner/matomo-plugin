@@ -1,0 +1,162 @@
+# ===================================
+#  Dashboard Definition
+# ===================================
+
+name: Matomo
+icon: ph ph-chart-line
+defaultStart: last-30-days
+defaultEnd: today
+defaultInterval: day
+defaultCompare: prev-period
+permissions:
+    - renick.matomo.permissions.report_widgets
+
+reports:
+    visits_total:
+        row: 1
+        width: 5
+        type: indicator
+        icon: ph ph-users
+        icon_status: status-info
+        title: renick.matomo::lang.dashboard.metric.visits
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: date
+        metric: visits
+
+    actions_total:
+        row: 1
+        width: 5
+        type: indicator
+        icon: ph ph-cursor-click
+        icon_status: status-info
+        title: renick.matomo::lang.dashboard.metric.actions
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: date
+        metric: actions
+
+    pageviews_total:
+        row: 1
+        width: 5
+        type: indicator
+        icon: ph ph-eye
+        icon_status: status-info
+        title: renick.matomo::lang.dashboard.metric.pageviews
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: page
+        metric: pageviews
+
+    campaign_total:
+        row: 1
+        width: 5
+        type: indicator
+        icon: ph ph-megaphone
+        icon_status: status-info
+        title: renick.matomo::lang.dashboard.campaign_visits
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: campaign
+        metric: visits
+
+    visits_chart:
+        row: 2
+        width: 20
+        type: chart
+        chartType: line
+        title: renick.matomo::lang.dashboard.visits_chart
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: date
+        sortBy: oc_dimension
+        sortOrder: asc
+        metrics:
+            visits:
+                color: "#0ea5e9"
+                displayTotals: true
+            actions:
+                color: "#f97316"
+                displayTotals: true
+
+    pages_table:
+        row: 3
+        width: 12
+        type: table
+        title: renick.matomo::lang.dashboard.pages_table
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: page
+        sortBy: oc_metric-pageviews
+        sortOrder: desc
+        records_per_page: 10
+        # Without bars, long addresses need the room
+        metrics:
+            pageviews:
+                color: "#0ea5e9"
+                displayTotals: true
+
+    referrers_table:
+        row: 3
+        width: 8
+        type: table
+        title: renick.matomo::lang.dashboard.referrers_table
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: referrer_type
+        sortBy: oc_metric-visits
+        sortOrder: desc
+        limit: 10
+        metrics:
+            visits:
+                color: "#0ea5e9"
+                displayTotals: true
+                displayRelativeBar: true
+
+    devices_table:
+        row: 4
+        width: 6
+        type: table
+        title: renick.matomo::lang.dashboard.devices_table
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: device
+        sortBy: oc_metric-visits
+        sortOrder: desc
+        limit: 10
+        metrics:
+            visits:
+                color: "#0ea5e9"
+                displayTotals: true
+                displayRelativeBar: true
+
+    countries_table:
+        row: 4
+        width: 7
+        type: table
+        title: renick.matomo::lang.dashboard.countries_table
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: country
+        sortBy: oc_metric-visits
+        sortOrder: desc
+        limit: 10
+        metrics:
+            visits:
+                color: "#0ea5e9"
+                displayTotals: true
+                displayRelativeBar: true
+
+    campaigns_table:
+        row: 4
+        width: 7
+        type: table
+        title: renick.matomo::lang.dashboard.campaigns_table
+        dataSource: Renick\Matomo\Classes\Dashboard\MatomoDataSource
+        dimension: campaign
+        sortBy: oc_metric-visits
+        sortOrder: desc
+        limit: 10
+        metrics:
+            visits:
+                color: "#0ea5e9"
+                displayTotals: true
+                displayRelativeBar: true
+
+    about:
+        row: 5
+        width: 20
+        type: notice
+        title: renick.matomo::lang.dashboard.about
+        notice: renick.matomo::lang.dashboard.about_text

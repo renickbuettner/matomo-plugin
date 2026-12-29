@@ -62,7 +62,7 @@ class Settings extends Model
 
     /**
      * Creates a new instance of the reports bridge based on the user settings.
-     * @return MatomoBridge
+     * @return MatomoReports
      */
     public function getReports(): MatomoReports
     {
@@ -79,13 +79,7 @@ class Settings extends Model
      */
     public function getReportWidgetsEnabledAttribute(): bool
     {
-        foreach (['auth_token', 'remote_url', 'matomo_site_id'] as $required) {
-            if (!isset($this->attributes[$required])) {
-                return false;
-            }
-        };
-
-        return true;
+        return $this->isFilled('remote_url', 'matomo_site_id', 'auth_token');
     }
 
     /**
@@ -94,11 +88,17 @@ class Settings extends Model
      */
     public function getValidAttribute(): bool
     {
-        foreach (['remote_url', 'matomo_site_id'] as $required) {
-            if (!isset($this->attributes[$required])) {
+        return $this->isFilled('remote_url', 'matomo_site_id');
+    }
+
+    /** The settings form saves empty inputs as empty text. */
+    private function isFilled(string ...$names): bool
+    {
+        foreach ($names as $name) {
+            if (trim((string) ($this->attributes[$name] ?? '')) === '') {
                 return false;
             }
-        };
+        }
 
         return true;
     }

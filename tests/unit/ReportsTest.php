@@ -175,9 +175,15 @@ class ReportsTest extends MatomoTestCase
         $reports->getMostVisistedPages();
 
         Http::assertSentCount(4);
-        foreach (['visits', 'browsers', 'campaign', 'pages'] as $key) {
-            $this->assertTrue(Cache::has("renick_matomo_{$key}_sum"), $key);
-        }
+        $reports->getMostVisistedPages();
+        Http::assertSentCount(4);
+
+        // Another address, site or period must not show the numbers of this one
+        $this->reports('https://other.example.invalid')->getVisitsSummary();
+        (new MatomoReports(self::URL, 'dummy-token', 8))->getVisitsSummary();
+        $this->setEnv('MATOMO_REPORTS_PERIOD', 'week');
+        $this->reports()->getBrowsersSummary();
+        Http::assertSentCount(7);
     }
 
     public function testConnectionErrorsAreThrownAsExceptions(): void
@@ -205,7 +211,12 @@ class ReportsTest extends MatomoTestCase
     public function testMatomoErrorPayloadThrows(): void
     {
         Http::fake(['*' => Http::response(['result' => 'error', 'message' => 'bad token'], 200)]);
-        $this->expectExceptionMessage('bad token');
-        $this->reports()->getCampaignSummary();
+        try {
+            $this->reports()->getCampaignSummary();
+            $this->fail('no exception');
+        } catch (\Renick\Matomo\Classes\MatomoException $exception) {
+            $this->assertSame('refused', $exception->reason());
+            $this->assertStringNotContainsString('bad token', $exception->getMessage(), 'answers may contain anything');
+        }
     }
 }

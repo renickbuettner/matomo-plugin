@@ -109,4 +109,31 @@ class ComponentsTest extends MatomoTestCase
         $this->assertStringContainsString($partial === 'matomojs' ? "'setSiteId', '7'" : 'container_ab12cd34.js', $html);
         $this->assertStringNotContainsString('disabled for admin user', $html);
     }
+
+    /** @dataProvider incompleteSettings */
+    #[\PHPUnit\Framework\Attributes\DataProvider('incompleteSettings')]
+    public function testNoScriptWithoutAnAddress(string $class, string $partial, array $settings, bool $isReady): void
+    {
+        $this->configure($settings);
+        $component = new $class();
+        $html = \Twig::parse(file_get_contents(__DIR__ . "/../../components/$partial/default.htm"), ['__SELF__' => $component]);
+
+        $this->assertSame($isReady, $component->isReady());
+        $this->assertSame($isReady, str_contains($html, '<script'));
+    }
+
+    public static function incompleteSettings(): array
+    {
+        $url = ['remote_url' => 'https://matomo.example.invalid'];
+
+        return [
+            [MatomoJs::class, 'matomojs', [], false],
+            [MatomoJs::class, 'matomojs', ['remote_url' => ' ', 'matomo_site_id' => 7], false],
+            [MatomoJs::class, 'matomojs', $url, false],
+            [MatomoJs::class, 'matomojs', $url + ['matomo_site_id' => 7], true],
+            [MTagJs::class, 'mtagjs', ['container_id' => 'ab12cd34'], false],
+            [MTagJs::class, 'mtagjs', $url + ['container_id' => ''], false],
+            [MTagJs::class, 'mtagjs', $url + ['container_id' => 'ab12cd34'], true],
+        ];
+    }
 }

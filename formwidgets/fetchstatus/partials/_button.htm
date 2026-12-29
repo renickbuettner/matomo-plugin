@@ -1,0 +1,11 @@
+<?php if ($isComplete): ?>
+    <button
+        type="button"
+        class="btn btn-secondary"
+        data-request="<?= e($this->getEventHandler('onFetchPageNumbers')) ?>"
+        data-load-indicator="<?= e(trans('renick.matomo::lang.fetch.running')) ?>">
+        <?= e(trans('renick.matomo::lang.fetch.button')) ?>
+    </button>
+<?php else: ?>
+    <p class="form-text"><?= e(trans('renick.matomo::lang.visits.not_set_up')) ?></p>
+<?php endif ?>

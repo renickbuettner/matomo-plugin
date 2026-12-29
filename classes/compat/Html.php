@@ -2,14 +2,12 @@
 
 class Html
 {
-    /** Returns the url only for http(s) or relative targets, so Matomo data can't inject javascript: links. */
+    /** Returns the url only for http(s) and paths, so Matomo data can't inject javascript: links. */
     public static function safeUrl($url): string
     {
-        $url = trim((string) $url);
-        if ($url === '' || preg_match('#^(https?:)?//#i', $url) || !preg_match('#^[a-z][a-z0-9+.-]*:#i', $url)) {
-            return $url;
-        }
+        // Browsers ignore control characters, so "java<tab>script:" would be a script
+        $url = preg_replace('/[\x00-\x20\x7F]+/', '', (string) $url);
 
-        return '';
+        return preg_match('#^(https?:/)?/#i', $url) ? $url : '';
     }
 }

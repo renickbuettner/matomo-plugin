@@ -2,6 +2,7 @@
 
 use Lang;
 use Log;
+use Renick\Matomo\Classes\MatomoException;
 use Throwable;
 
 /**
@@ -20,10 +21,12 @@ trait WidgetTitle
         ];
     }
 
-    /** Shows a generic message; request details (url, parameters) only go to the log. */
+    /** Shows a generic message. The client already wrote its own failures to the log; other texts could contain what Matomo answered. */
     protected function reportLoadError(Throwable $e): void
     {
-        Log::warning('[Renick.Matomo] ' . $e->getMessage());
+        if (!$e instanceof MatomoException) {
+            Log::warning('[Renick.Matomo] ' . get_class($e) . ' in ' . basename($e->getFile()) . ':' . $e->getLine());
+        }
         $this->vars['error'] = trans('renick.matomo::lang.report_widgets.load_error');
     }
 

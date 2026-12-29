@@ -34,12 +34,29 @@ abstract class MatomoTestCase extends PluginTestCase
     /** The backend auth manager is a process-wide singleton, a user logged in by one test must not leak into the next. */
     protected function forgetAuthenticatedUser(): void
     {
-        $manager = \Backend\Classes\AuthManager::instance();
-        foreach (['user'] as $name) {
-            $prop = new \ReflectionProperty(\October\Rain\Auth\Manager::class, $name);
-            $prop->setAccessible(true);
-            $prop->setValue($manager, null);
-        }
+        $this->setAuthenticatedUser(null);
+    }
+
+    /** Backend user with nothing but these permissions, not stored. */
+    protected function login(array $permissions): void
+    {
+        $user = new \Backend\Models\User();
+        $user->forceFill(['login' => 'tester', 'email' => 'tester@example.invalid', 'is_activated' => true]);
+        $user->permissions = array_fill_keys($permissions, 1);
+        $this->setAuthenticatedUser($user);
+    }
+
+    protected function postData(array $data): void
+    {
+        request()->setMethod('POST');
+        request()->request->replace($data);
+    }
+
+    private function setAuthenticatedUser(?\Backend\Models\User $user): void
+    {
+        $prop = new \ReflectionProperty(\October\Rain\Auth\Manager::class, 'user');
+        $prop->setAccessible(true);
+        $prop->setValue(\Backend\Classes\AuthManager::instance(), $user);
     }
 
     public function tearDown(): void
