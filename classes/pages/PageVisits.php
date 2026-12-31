@@ -53,7 +53,8 @@ final class PageVisits
             return self::NOT_FETCHED;
         }
 
-        return $this->numbers ? self::KNOWN : self::NO_DATA;
+        // Older numbers may be known all the same, see views() and months()
+        return $this->views() !== null ? self::KNOWN : self::NO_DATA;
     }
 
     /** Null: no data. Pages with several addresses are added up, so a visit may count twice. */
@@ -65,6 +66,26 @@ final class PageVisits
     public function views(string $period = PageNumbers::LAST_30): ?int
     {
         return $this->numbers[$period]['views'] ?? null;
+    }
+
+    /**
+     * Views of the last twelve calendar months, the oldest first. The last month is usually not over yet.
+     *
+     * @return array<string, int|null> by month as Y-m. Null: Matomo does not list the page in this month, which is not zero.
+     *     Empty if the months were never fetched
+     */
+    public function months(): array
+    {
+        $fetch = $this->fetch(PageNumbers::MONTHS);
+        $months = $fetch ? PageNumbers::monthsBetween($fetch->date_from, $fetch->date_to) : [];
+
+        return array_combine($months, array_map(fn (string $month) => $this->views($month), $months));
+    }
+
+    /** For NO_DATA: is anything known from the months before? Says nothing about a page with current numbers, they are counted here too. */
+    public function hasOlderNumbers(): bool
+    {
+        return $this->views(PageNumbers::LAST_YEAR) !== null || array_filter($this->months(), 'is_int') !== [];
     }
 
     /** Change of the views against the 30 days before, in percent. Null if one of both is unknown or from another run. */

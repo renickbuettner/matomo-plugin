@@ -35,11 +35,11 @@ class PageNumbersTest extends MatomoTestCase
         return ['label' => $url, 'nb_hits' => $views, 'nb_visits' => $visits, 'url' => $url];
     }
 
-    /** @param array $answers one for each period */
+    /** @param array $answers one for each period, no months unless there is a fourth one */
     private function refresh(array ...$answers): array
     {
         $sequence = Http::sequence();
-        foreach ($answers as $answer) {
+        foreach ($answers + [3 => []] as $answer) {
             $sequence->push($answer);
         }
         Http::swap(new \Illuminate\Http\Client\Factory());
@@ -66,7 +66,21 @@ class PageNumbersTest extends MatomoTestCase
 
         $this->assertSame([
             'last30' => ['2026-03-01', '2026-03-30'], 'before30' => ['2026-01-30', '2026-02-28'], 'last12m' => ['2025-03-31', '2026-03-30'],
+            'months' => ['2025-04-01', '2026-03-30'],
         ], $ranges);
+    }
+
+    /** The day after the 31st, a leap day and New Year must not skip a month. */
+    public function testThereAreAlwaysTwelveMonths(): void
+    {
+        foreach (['2026-12-31' => ['2026-01', '2026-12'], '2027-01-01' => ['2026-01', '2026-12'], '2027-01-02' => ['2026-02', '2027-01'], '2028-03-01' => ['2027-03', '2028-02']] as $today => $ends) {
+            Carbon::setTestNow($today . ' 08:00:00');
+            [$from, $to] = PageNumbers::ranges()[PageNumbers::MONTHS];
+            $months = PageNumbers::monthsBetween($from->toDateString(), $to->toDateString());
+
+            $this->assertCount(12, array_unique($months), $today);
+            $this->assertSame($ends, [$months[0], $months[11]], $today);
+        }
     }
 
     /** "Yesterday" is the one of the people in the backend, also shortly after midnight. */
@@ -85,9 +99,14 @@ class PageNumbersTest extends MatomoTestCase
     public function testOneRequestForEachPeriod(): void
     {
         $page = [self::page('https://site.example.invalid/a', 5, 4)];
-        $this->assertSame(['last30' => 1, 'before30' => 1, 'last12m' => 1], $this->refresh($page, $page, $page));
+        $this->assertSame(['last30' => 1, 'before30' => 1, 'last12m' => 1, 'months' => 1], $this->refresh($page, $page, $page, ['2026-02' => $page, '2026-03' => $page]));
 
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
+        Http::assertSent(static function (Request $request) {
+            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return $query['period'] === 'month' && $query['date'] === '2025-04-01,2026-03-30' && $query['flat'] === '1' && $query['filter_limit'] === '-1';
+        });
         Http::assertSent(static function (Request $request) {
             parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
 
@@ -141,6 +160,23 @@ class PageNumbersTest extends MatomoTestCase
         ]);
     }
 
+    /** Colour is for changes that mean something. */
+    public function testTheBadgeStaysCalmWithFewViews(): void
+    {
+        $this->login(['renick.matomo.permissions.page_numbers']);
+        $badges = [];
+        foreach ([[60, 50], [30, 50], [50, 51], [9, 3], [0, 5], [1000000, 1], [550, 50], [7, 7]] as [$now, $before]) {
+            $this->refresh([self::page('https://site.example.invalid/a', $now, 1)], [self::page('https://site.example.invalid/a', $before, 1)], []);
+            preg_match('~<span class="(matomo-visits-change[^"]*)">(.*?)</span>~s', Visits::render(Visits::forAddress('/a')), $match);
+            $badges["$before > $now"] = [trim(str_replace('matomo-visits-change', '', $match[1])), trim(strip_tags($match[2]))];
+        }
+
+        $this->assertSame([
+            '50 > 60' => ['is-more', '20% more'], '50 > 30' => ['is-less', '40% fewer'], '51 > 50' => ['', '2% fewer'], '3 > 9' => ['', '200% more'],
+            '5 > 0' => ['', '100% fewer'], '1 > 1000000' => ['is-more', 'over 1,000% more'], '50 > 550' => ['is-more', '1,000% more'], '7 > 7' => ['', 'about as many'],
+        ], $badges);
+    }
+
     public function testNumbersOfDifferentRunsAreNotCompared(): void
     {
         $a = [self::page('https://site.example.invalid/a', 5, 4)];
@@ -159,6 +195,122 @@ class PageNumbersTest extends MatomoTestCase
         $this->assertStringContainsString('March 30, 2026', $html, 'the older 12 months say so');
     }
 
+    /** Many pages only had visitors months ago. */
+    public function testAPageOfEarlierMonthsHasNoDataNow(): void
+    {
+        $other = [self::page('https://site.example.invalid/b', 1, 1)];
+        $old = [self::page('https://site.example.invalid/a', 9, 8)];
+        $this->login(['renick.matomo.permissions.page_numbers']);
+        $this->refresh($other, $old, $old, ['2026-01' => $old, '2026-03' => $other]);
+        $visits = Visits::forAddress('/a');
+
+        $this->assertSame(PageVisits::NO_DATA, $visits->state());
+        $this->assertTrue($visits->hasOlderNumbers());
+        $this->assertSame([null, 9, null], [$visits->views(), $visits->views(PageNumbers::LAST_YEAR), $visits->change()]);
+        $html = Visits::render($visits);
+        $this->assertStringContainsString('does not list this page in the last 30 days', $html);
+        $this->assertStringContainsString('January 2026: <strong>9</strong>', $html);
+
+        $this->assertFalse(Visits::forAddress('/c')->hasOlderNumbers());
+        $this->assertStringNotContainsString('<figure', Visits::render(Visits::forAddress('/c')));
+    }
+
+    public function testMonthsOfAPage(): void
+    {
+        $page = static fn (int $views) => [self::page('https://site.example.invalid/a', $views, 1)];
+        $this->assertSame([], Visits::forAddress('/a')->months(), 'never fetched');
+        $this->refresh($page(5), [], $page(30), [
+            '2025-04' => $page(7), '2025-05' => [], '2025-12' => [self::page('https://site.example.invalid/A/', 2, 1), self::page('https://www.site.example.invalid/a?x=1', 3, 1)],
+            '2026-02' => $page(0), '2026-03' => $page(6),
+        ]);
+
+        $this->assertSame([
+            '2025-04' => 7, '2025-05' => null, '2025-06' => null, '2025-07' => null, '2025-08' => null, '2025-09' => null,
+            '2025-10' => null, '2025-11' => null, '2025-12' => 5, '2026-01' => null, '2026-02' => 0, '2026-03' => 6,
+        ], Visits::forAddress('/a')->months());
+        $this->assertSame(array_fill(0, 12, null), array_values(Visits::forAddress('/b')->months()));
+        $this->assertSame([], (new PageNumbers())->find([[PageAddress::parse('https://site.example.invalid/a')]])[0]->months(), 'a list leaves them out');
+        $this->assertSame(1, (int) PageFetch::where('period', 'months')->value('pages'), 'one page in several months');
+    }
+
+    public function testOldMonthsGoAndAFailureKeepsThem(): void
+    {
+        $page = static fn (int $views) => [self::page('https://site.example.invalid/a', $views, 1)];
+        $this->refresh($page(5), $page(5), $page(30), ['2025-04' => $page(7), '2026-03' => $page(6)]);
+        Carbon::setTestNow('2026-05-05 08:00:00');
+
+        foreach ([['result' => 'error', 'message' => 'x'], $page(1), ['2020-01' => $page(1)]] as $answer) {
+            $report = $this->refresh($page(5), $page(5), $page(30), $answer);
+            $this->assertSame(['months'], array_keys(PageNumbers::failures($report)));
+            $months = Visits::forAddress('/a')->months();
+            $this->assertSame(['2025-04', 7, 6], [array_key_first($months), $months['2025-04'], $months['2026-03']], 'they still belong to the days of their run');
+        }
+
+        foreach ([['result' => 'error', 'message' => 'x'], false, ['foo', 'bar']] as $broken) {
+            $report = $this->refresh($page(5), $page(5), $page(30), ['2025-06' => $page(1), '2026-04' => $broken, '2026-05' => $page(1)]);
+            $this->assertSame('unreadable', PageNumbers::failures($report)['months']->reason(), 'one broken month');
+            $this->assertSame(7, Visits::forAddress('/a')->months()['2025-04']);
+        }
+
+        $this->assertSame([], PageNumbers::failures($this->refresh($page(5), $page(5), $page(30), ['2026-04' => [], '2026-05' => []])), 'a young website');
+        $this->refresh($page(5), $page(5), $page(30), ['2026-04' => $page(4), '2026-05' => $page(1)]);
+        $this->assertSame(['2026-04', '2026-05'], PageNumber::where('period', 'like', '20%')->orderBy('period')->pluck('period')->all());
+        $this->assertSame([5, 5, 30], [Visits::forAddress('/a')->views(), Visits::forAddress('/a')->views(PageNumbers::BEFORE_30), Visits::forAddress('/a')->views(PageNumbers::LAST_YEAR)]);
+    }
+
+    /** As one of several months fails, none is replaced. More rows than fit into one statement. */
+    public function testMonthsAreStoredAllOrNothing(): void
+    {
+        $rows = static fn (int $views) => array_map(static fn (int $i) => self::page("https://site.example.invalid/$i", $views, 1), range(1, 400));
+        \Db::enableQueryLog();
+        $this->assertSame(400, $this->refresh($rows(1), [], [], ['2026-01' => $rows(1), '2026-02' => $rows(2)])['months']);
+        $inserts = array_filter(\Db::getQueryLog(), static fn (array $query) => preg_match('/^insert into .renick_matomo_page_numbers/i', $query['query']));
+        \Db::disableQueryLog();
+        $this->assertNotEmpty($inserts);
+        $this->assertLessThanOrEqual(999, max(array_map(static fn (array $query) => count($query['bindings']), $inserts)), 'the limit of older SQLite');
+        $this->assertSame(800, PageNumber::where('period', 'like', '2026-%')->count());
+
+        \Db::statement("CREATE TRIGGER refuse BEFORE INSERT ON renick_matomo_page_numbers WHEN NEW.period = '2026-03' AND NEW.path = '/390' BEGIN SELECT RAISE(ABORT, 'full'); END");
+        $report = $this->refresh($rows(1), [], [], ['2026-01' => $rows(8), '2026-03' => $rows(9)]);
+        \Db::statement('DROP TRIGGER refuse');
+
+        $this->assertSame('not_stored', $report['months']->reason());
+        $months = Visits::forAddress('/5')->months();
+        $this->assertSame([1, 2, null], [$months['2026-01'], $months['2026-02'], $months['2026-03']]);
+    }
+
+    /** With several hosts a path alone belongs to the current site, and never gets the numbers of another one. */
+    public function testAPathAloneWithSeveralHosts(): void
+    {
+        if (!class_exists(\System\Models\SiteDefinition::class)) {
+            $this->markTestSkipped('October without several sites');
+        }
+        $sites = [];
+        foreach (['one', 'two'] as $name) {
+            $sites[$name] = new \System\Models\SiteDefinition();
+            $sites[$name]->forceFill([
+                'name' => $name, 'code' => $name, 'is_enabled' => true, 'locale' => 'en', 'is_custom_url' => true,
+                'app_url' => "https://$name.example.invalid", 'is_prefixed' => $name === 'two', 'route_prefix' => $name === 'two' ? '/de' : '',
+            ]);
+            $sites[$name]->forceSave();
+        }
+        $manager = \System\Classes\SiteManager::instance();
+        $manager->resetCache();
+        $this->refresh([self::page('https://one.example.invalid/a', 1, 1), self::page('https://two.example.invalid/a', 2, 1), self::page('https://three.example.invalid/b', 3, 1)], [], []);
+
+        $views = [];
+        foreach ($sites as $name => $site) {
+            $manager->setActiveSiteId($site->id);
+            $views[$name] = [Visits::forAddress('/a')->views(), Visits::forAddress('a')->views(), Visits::forAddress('/b')->views()];
+        }
+        $manager->setActiveSiteId(null);
+        array_map(static fn ($site) => $site->delete(), $sites);
+        $manager->resetCache();
+
+        $this->assertSame(['one' => [1, 1, null], 'two' => [2, 2, null]], $views);
+        $this->assertSame(PageVisits::NO_ADDRESS, Visits::forAddress(' ')->state());
+    }
+
     /** A database may take both names for the same text. Visitors decide what stands there. */
     public function testHostNamesThatOnlyDifferInAnAccent(): void
     {
@@ -167,8 +319,8 @@ class PageNumbersTest extends MatomoTestCase
             self::page("https://site.example.invalid\u{200B}/a", 1, 1), self::page('https://site.example.invalid /a', 1, 1),
         ];
 
-        $this->assertSame(['last30' => 4, 'before30' => 4, 'last12m' => 4], $this->refresh($pages, $pages, $pages));
-        $this->assertSame(12, PageNumber::count());
+        $this->assertSame(['last30' => 4, 'before30' => 4, 'last12m' => 4, 'months' => 4], $this->refresh($pages, $pages, $pages, ['2026-03' => $pages]));
+        $this->assertSame(16, PageNumber::count());
         $this->assertNull(PageFetch::where('period', 'last30')->value('error'));
     }
 
@@ -305,7 +457,7 @@ class PageNumbersTest extends MatomoTestCase
     public function testCommandReportsEachPeriod(): void
     {
         $a = [self::page('https://site.example.invalid/a', 5, 4)];
-        Http::fake(['*' => Http::sequence()->push($a)->push([])->push($a)]);
+        Http::fake(['*' => Http::sequence()->push($a)->push([])->push($a)->push(['2026-03' => $a])]);
         $this->assertSame(0, \Artisan::call('renick:matomo:fetch-pages'), 'no earlier pages is no failure');
         $this->assertStringContainsString('1 pages stored', \Artisan::output());
 

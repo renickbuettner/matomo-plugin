@@ -19,12 +19,18 @@ final class PageNumbers
     public const BEFORE_30 = 'before30';
     public const LAST_YEAR = 'last12m';
 
+    /** Views of each calendar month, twelve of them. The rows have the month as their period, such as "2026-11". */
+    public const MONTHS = 'months';
+
+    private const MONTH_PATTERN = '____-__';
+
     private const PATH_LENGTH = 2000;
     private const LOCK = 'renick_matomo_fetching_pages';
     private const LOCK_SECONDS = 900;
 
     /**
      * First and last day of each period, whole days only. All of them start from the same yesterday, so none overlaps the other.
+     * The months end with the one yesterday belongs to.
      *
      * @return array<string, array{Carbon, Carbon}>
      */
@@ -36,7 +42,19 @@ final class PageNumbers
             self::LAST_30 => [$yesterday->copy()->subDays(29), $yesterday],
             self::BEFORE_30 => [$yesterday->copy()->subDays(59), $yesterday->copy()->subDays(30)],
             self::LAST_YEAR => [$yesterday->copy()->subYearsNoOverflow(1)->addDay(), $yesterday],
+            self::MONTHS => [$yesterday->copy()->startOfMonth()->subMonthsNoOverflow(11), $yesterday],
         ];
+    }
+
+    /** @return string[] calendar months between two days, as Y-m */
+    public static function monthsBetween(string $from, string $to): array
+    {
+        $months = [];
+        for ($month = Carbon::parse($from)->startOfMonth(); $month->toDateString() <= $to; $month->addMonthsNoOverflow(1)) {
+            $months[] = $month->format('Y-m');
+        }
+
+        return $months;
     }
 
     /**
@@ -85,17 +103,23 @@ final class PageNumbers
 
     /**
      * @param array<int|string, PageAddress[]> $pages one or several addresses of each page, none if it has no address
+     * @param bool $withMonths twelve more rows for each page, so a list leaves them out
      * @return array<int|string, PageVisits> with the same keys
      */
-    public function find(array $pages): array
+    public function find(array $pages, bool $withMonths = false): array
     {
         $client = MatomoClient::fromSettings();
         $fetches = $client->isComplete() ? $this->fetches($client) : null;
+        if (!$withMonths) {
+            unset($fetches[self::MONTHS]);
+        }
         $rows = [];
 
         $hashes = array_map(static fn (PageAddress $address) => $address->pathHash(), array_merge([], ...array_values($pages)));
         if ($fetches && $hashes) {
-            $rows = PageNumber::whereIn('path_hash', array_values(array_unique($hashes)))->get()->groupBy('path_hash')->all();
+            $rows = PageNumber::whereIn('path_hash', array_values(array_unique($hashes)))
+                ->when(!$withMonths, static fn ($query) => $query->where('period', 'not like', self::MONTH_PATTERN))
+                ->get()->groupBy('path_hash')->all();
         }
 
         $own = OwnHosts::all();
@@ -105,7 +129,7 @@ final class PageNumbers
             $links = [];
             foreach ($addresses as $address) {
                 foreach ($rows[$address->pathHash()] ?? [] as $row) {
-                    if (isset($fetches[$row->period]) && self::isSamePage($address, (string) $row->host, $own)) {
+                    if (isset($fetches[self::fetchOf($row->period)]) && self::isSamePage($address, (string) $row->host, $own)) {
                         // By id, because two of the addresses may be the same
                         $found[$row->period][$row->id] = $row;
                         // Under the host Matomo knows. The report is about one address, so it is the one of the page itself if possible
@@ -133,6 +157,12 @@ final class PageNumbers
         return $host === $address->host || (count($own) === 1 && ($address->host === '' || isset($own[$address->host])));
     }
 
+    /** All months belong to one fetch. */
+    private static function fetchOf(string $period): string
+    {
+        return preg_match('/^\d{4}-\d{2}$/', $period) ? self::MONTHS : $period;
+    }
+
     /** @return array<string, PageFetch> by period, without those of another Matomo or website */
     private function fetches(MatomoClient $client): array
     {
@@ -150,20 +180,23 @@ final class PageNumbers
 
         try {
             // No filter for the own addresses: older versions of Matomo apply it before they unfold the folders, and lose most pages
-            $pages = $this->sums($client->post($client->address('Actions.getPageUrls', [
-                'period' => 'range',
+            $answer = $client->post($client->address('Actions.getPageUrls', [
+                'period' => $period === self::MONTHS ? 'month' : 'range',
                 'date' => "$from,$to",
                 'flat' => 1,
                 'filter_limit' => -1,
                 'showColumns' => 'nb_hits,nb_visits',
-            ]), $seconds));
+            ]), $seconds);
+            $numbers = $period === self::MONTHS ? $this->sumsOfMonths($answer, self::monthsBetween($from, $to)) : [$period => $this->sums($answer)];
 
+            // Pages, not rows: most of them are listed in several months
+            $pages = count(array_merge([], ...array_values($numbers)));
             if (!$pages) {
                 throw MatomoException::because('no_pages');
             }
-            $this->store($period, $pages, [
+            $this->store($period, $numbers, [
                 'source' => $client->source(), 'date_from' => $from, 'date_to' => $to,
-                'pages' => count($pages), 'fetched_at' => $now, 'tried_at' => $now, 'error' => null,
+                'pages' => $pages, 'fetched_at' => $now, 'tried_at' => $now, 'error' => null,
             ]);
         } catch (MatomoException $exception) {
             $fetch = PageFetch::firstOrNew(['period' => $period]);
@@ -174,22 +207,27 @@ final class PageNumbers
             return $exception;
         }
 
-        return count($pages);
+        return $pages;
     }
 
     /**
      * All or nothing.
      *
+     * @param array<string, array> $numbers pages of each period, for the months one entry for each
      * @throws MatomoException
      */
-    private function store(string $period, array $pages, array $state): void
+    private function store(string $period, array $numbers, array $state): void
     {
         try {
-            Db::transaction(static function () use ($period, $pages, $state) {
+            Db::transaction(static function () use ($period, $numbers, $state) {
                 PageFetch::updateOrCreate(['period' => $period], $state);
-                PageNumber::where('period', $period)->delete();
-                foreach (array_chunk($pages, 100) as $chunk) {
-                    PageNumber::insert(array_map(static fn (array $page) => ['period' => $period] + $page, $chunk));
+                // Of the months all, so those that are too old go too
+                PageNumber::where('period', 'like', $period === self::MONTHS ? self::MONTH_PATTERN : $period)->delete();
+                foreach ($numbers as $key => $pages) {
+                    // SQLite takes 999 values at once, a page has six
+                    foreach (array_chunk($pages, 150) as $chunk) {
+                        PageNumber::insert(array_map(static fn (array $page) => ['period' => $key] + $page, $chunk));
+                    }
                 }
             });
         } catch (QueryException $exception) {
@@ -198,6 +236,28 @@ final class PageNumbers
 
             throw MatomoException::because('not_stored');
         }
+    }
+
+    /**
+     * @param array $answer rows by month. A month without visits is empty
+     * @param string[] $months
+     * @return array<string, array>
+     * @throws MatomoException
+     */
+    private function sumsOfMonths(array $answer, array $months): array
+    {
+        $answers = array_intersect_key($answer, array_flip($months));
+        foreach ($answers as $rows) {
+            // One broken month would look like a month without visitors
+            if (!is_array($rows) || array_filter($rows, 'is_array') !== $rows) {
+                throw MatomoException::because('unreadable');
+            }
+        }
+        if ($answer && !$answers) {
+            throw MatomoException::because('unreadable');
+        }
+
+        return array_map(fn (array $rows) => $this->sums($rows), $answers);
     }
 
     /**

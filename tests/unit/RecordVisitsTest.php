@@ -26,7 +26,8 @@ class RecordVisitsTest extends MatomoTestCase
         Http::fake(['*' => Http::sequence()
             ->push([['label' => 'a', 'nb_hits' => 1234, 'nb_visits' => 900, 'url' => 'https://site.example.invalid/news/first']])
             ->push([['label' => 'a', 'nb_hits' => 617, 'nb_visits' => 500, 'url' => 'https://site.example.invalid/news/first']])
-            ->push([['label' => 'a', 'nb_hits' => 7000, 'nb_visits' => 6000, 'url' => 'https://site.example.invalid/news/first']]),
+            ->push([['label' => 'a', 'nb_hits' => 7000, 'nb_visits' => 6000, 'url' => 'https://site.example.invalid/news/first']])
+            ->push([Carbon::now()->subDay()->format('Y-m') => [['label' => 'a', 'nb_hits' => 1300, 'nb_visits' => 950, 'url' => 'https://site.example.invalid/news/first']]]),
         ]);
         (new PageNumbers())->refresh(MatomoClient::fromSettings(), 5);
         // From here on nothing may ask Matomo
@@ -95,6 +96,28 @@ class RecordVisitsTest extends MatomoTestCase
         $this->assertSame('other.example.invalid', RecordAddress::of(ArticleModel::stored(), '')[0]->host);
     }
 
+    /** Other plugins extend models that way. */
+    public function testMethodsFromOutsideTheClass(): void
+    {
+        $article = ArticleModel::stored();
+        $article->addDynamicMethod('dynamicPath', static fn () => '/dynamic/' . $article->slug);
+        $article->extendClassWith(PathBehavior::class);
+
+        $this->assertSame('/dynamic/first', RecordAddress::of($article, 'dynamicPath')[0]->path);
+        $this->assertSame('/behavior', RecordAddress::of($article, 'behaviorPath')[0]->path);
+
+        $plain = new class {
+            public $exists = true;
+            public $site_id = null;
+
+            public function path(): string
+            {
+                return '/plain';
+            }
+        };
+        $this->assertSame('/plain', RecordAddress::of($plain, 'path')[0]->path, 'not every record is a model of October');
+    }
+
     public function testAWrongMethodIsNamed(): void
     {
         $this->expectExceptionMessage('ArticleModel::missing');
@@ -106,7 +129,7 @@ class RecordVisitsTest extends MatomoTestCase
         $this->login([self::PAGE_NUMBERS]);
         $html = $this->form(ArticleModel::stored())->renderField('visits');
 
-        foreach (['1,234', '900', '7,000', '100 % more', '617', 'fetched on', 'rel="noopener noreferrer"'] as $text) {
+        foreach (['1,234', '900', '7,000', '100% more', '617', 'Last 30 days: ', 'fetched on', 'rel="noopener noreferrer"', 'Views per month', '<strong>1,300</strong>'] as $text) {
             $this->assertStringContainsString($text, $html);
         }
         $this->assertStringNotContainsString('dummy-token', $html);
@@ -152,22 +175,24 @@ class RecordVisitsTest extends MatomoTestCase
         \Db::enableQueryLog();
         Event::dispatch('backend.list.extendRecords', [$list, new \Illuminate\Support\Collection([$known, $rare])]);
         $before = count(\Db::getQueryLog());
-        $this->assertStringContainsString('1,234', $list->getColumnValue($known, $column));
-        $this->assertStringContainsString('no data', $list->getColumnValue($rare, $column));
+        $this->assertSame('1,234', trim($list->getColumnValue($known, $column)));
+        $this->assertSame("no\u{00A0}data", $list->getColumnValue($rare, $column), 'no markup, a list can be exported');
         $this->assertCount($before, \Db::getQueryLog(), 'cells do not ask the database');
         $this->assertLessThanOrEqual(3, $before);
+        $this->assertStringContainsString('not like', implode(' ', array_column(\Db::getQueryLog(), 'query')), 'without the months');
 
         $this->assertFalse((bool) $column->sortable);
-        $this->assertStringContainsString('last 30 days<br>as of ' . Carbon::now()->format('m/d/Y'), $list->getHeaderValue($column));
-        $this->assertStringContainsString('no page', VisitsColumn::cell(null, $column, new ArticleModel()));
+        $head = $list->getHeaderValue($column);
+        $this->assertSame('Visits', strip_tags($head), 'the column stays narrow');
+        $this->assertStringContainsString('title="last 30 days, as of ' . Carbon::now()->format('m/d/Y'), $head);
+        $this->assertSame("no\u{00A0}page", VisitsColumn::cell(null, $column, new ArticleModel()));
 
         SettingsHelper::persist(['remote_url' => 'https://other.example.invalid/', 'matomo_site_id' => 7, 'auth_token' => 'dummy-token']);
-        $this->assertSame('', VisitsColumn::cell(null, $column, ArticleModel::stored()));
-        $this->assertStringContainsString('not fetched yet', $list->getHeaderValue($column));
+        $this->assertSame('not fetched yet', VisitsColumn::cell(null, $column, ArticleModel::stored()));
+        $this->assertSame('<span title="last 30 days">Visits</span>', $list->getHeaderValue($column));
 
         SettingsHelper::persist(['remote_url' => '', 'matomo_site_id' => '', 'auth_token' => '']);
-        $this->assertSame('', VisitsColumn::cell(null, $column, ArticleModel::stored()));
-        $this->assertStringContainsString('Matomo is not set up', $list->getHeaderValue($column), 'once, not in every row');
+        $this->assertSame('Matomo is not set up', VisitsColumn::cell(null, $column, ArticleModel::stored()));
     }
 
     public function testWithoutPermissionThereIsNoColumn(): void

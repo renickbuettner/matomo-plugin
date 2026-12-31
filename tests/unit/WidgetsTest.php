@@ -173,11 +173,18 @@ class WidgetsTest extends MatomoTestCase
 
     public function testOnlyWebAddressesBecomeLinks(): void
     {
-        foreach (["javascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "\x01javascript:alert(1)", ' data:text/html,x', 'news', ''] as $address) {
+        foreach (["javascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "\x01javascript:alert(1)", "java script:alert(1)", " java\tscript:alert(1)", "\x00 javascript:alert(1)", 'java%20script:alert(1)', "https:/\t alert", ' data:text/html,x', 'news', ''] as $address) {
             $this->assertSame('', Html::safeUrl($address), json_encode($address));
         }
         foreach (['https://example.invalid/a?b=1', 'HTTP://example.invalid', '//example.invalid/a', '/a'] as $address) {
             $this->assertSame($address, Html::safeUrl($address));
+        }
+        // Always an address of the web, never a script
+        foreach ([
+            'https://example.invalid/a b' => 'https://example.invalid/a%20b', " \nhttps://example.invalid/a  b\t " => 'https://example.invalid/a%20%20b',
+            "/a\tb c" => '/ab%20c', "/\t/example.invalid" => '//example.invalid', '/ /example.invalid' => '/%20/example.invalid',
+        ] as $address => $safe) {
+            $this->assertSame($safe, Html::safeUrl($address));
         }
     }
 

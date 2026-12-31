@@ -20,6 +20,7 @@
 1.1.0:
   - 'Added: form field and list column "matomovisits" with the visits of a record, also for Tailor'
   - 'Added: page numbers, fetched once a night or with renick:matomo:fetch-pages'
+  - 'Added: graph with the views of each month at the visits of a record'
   - 'Added: data source and a ready-made dashboard for October 4.4'
   - 'Added: permission for the visit numbers of records'
   - 'Fixed: requests to Matomo have timeouts and follow no redirects, failures are remembered for a minute'

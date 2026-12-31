@@ -41,12 +41,12 @@ final class VisitsColumn
 
         Event::listen('backend.list.overrideHeaderValue', static function ($list, $column, &$value) {
             if ($column->type === self::TYPE) {
-                $value .= ' <small>' . self::period() . '</small>';
+                $value = '<span title="' . e(self::period()) . '">' . $value . '</span>';
             }
         });
     }
 
-    /** HTML of one cell. */
+    /** Text of one cell, escaped. */
     public static function cell($value, $column, $record): string
     {
         if (!Visits::areAllowed()) {
@@ -63,29 +63,29 @@ final class VisitsColumn
             return e(Format::number($visits->views()));
         }
 
-        // "No data" only if Matomo was asked about this page. What concerns all of them stands in the head
-        $texts = [PageVisits::NO_DATA => 'none', PageVisits::KNOWN => 'none', PageVisits::NO_ADDRESS => 'no_address_short'];
-        $text = $texts[$visits->state()] ?? null;
+        $texts = [
+            PageVisits::NO_DATA => 'none',
+            PageVisits::NO_ADDRESS => 'no_address_short',
+            PageVisits::NOT_FETCHED => 'not_fetched_short',
+            PageVisits::NOT_SET_UP => 'not_set_up_short',
+        ];
 
-        return $text === null ? '' : e(trans('renick.matomo::lang.visits.' . $text));
+        $text = e(trans('renick.matomo::lang.visits.' . $texts[$visits->state()]));
+
+        // Two words that stand in many rows stay in one line, the other texts are longer and may wrap. No markup: lists can be exported
+        return $visits->fetch() === null ? $text : str_replace(' ', "\u{00A0}", $text);
     }
 
-    /** What the numbers below are about, as HTML for the head of the column. Two lines, because a head never wraps by itself. */
+    /** What the numbers below are about. It is the title of the head, so that the column stays narrow. */
     private static function period(): string
     {
-        $text = static fn (string $key, array $replace = []) => e(trans('renick.matomo::lang.visits.' . $key, $replace));
         $visits = (new PageNumbers())->find([[]])[0];
         $fetch = $visits->fetch();
+        $text = trans('renick.matomo::lang.visits.last30');
 
-        if ($visits->state() === PageVisits::NOT_SET_UP) {
-            return $text('last30') . '<br>' . $text('not_set_up_short');
-        }
-        if ($fetch === null) {
-            return $text('last30') . '<br>' . $text('not_fetched_short');
-        }
-
-        return $text('last30') . '<br>'
-            . $text($visits->isStale() ? 'stale_since' : 'fetched_on', ['time' => Format::time($fetch->fetched_at, 'L LT')]);
+        return $fetch === null ? $text : $text . ', ' . trans('renick.matomo::lang.visits.' . ($visits->isStale() ? 'stale_since' : 'fetched_on'), [
+            'time' => Format::time($fetch->fetched_at, 'L LT'),
+        ]);
     }
 
     private static function load(iterable $records, string $address): void

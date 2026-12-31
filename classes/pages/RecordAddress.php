@@ -54,7 +54,13 @@ final class RecordAddress
             return self::fill($record, $address);
         }
 
-        return method_exists($record, $address) ? $record->{$address}() : $record->{$address};
+        return self::hasMethod($record, $address) ? $record->{$address}() : $record->{$address};
+    }
+
+    /** Models of October also have methods from behaviors and addDynamicMethod(). */
+    private static function hasMethod($record, string $name): bool
+    {
+        return method_exists($record, 'methodExists') ? $record->methodExists($name) : method_exists($record, $name);
     }
 
     /** Empty as soon as one attribute is empty. */
@@ -71,7 +77,12 @@ final class RecordAddress
         return $isComplete ? $result : '';
     }
 
-    private static function complete(string $value, $record): string
+    /**
+     * Full address of a page, see above.
+     *
+     * @param mixed $record null: the address belongs to the current site
+     */
+    public static function complete(string $value, $record = null): string
     {
         if (preg_match('#^([a-z][a-z0-9+.-]*:)?//#i', $value)) {
             return $value;
@@ -85,7 +96,7 @@ final class RecordAddress
         return preg_replace('#^([a-z][a-z0-9+.-]*://[^/]*).*$#i', '$1', $base) . $value;
     }
 
-    /** The site of the record, not the one that is open in the backend. */
+    /** The site of the record, if it has one, and not the one that is open in the backend. */
     private static function siteAddress($record): string
     {
         if (!class_exists(SiteManager::class)) {
@@ -93,7 +104,10 @@ final class RecordAddress
         }
 
         $sites = SiteManager::instance();
-        $site = ($record->site_id ? $sites->getSiteFromId($record->site_id) : null) ?: $sites->getEditSite() ?: $sites->getPrimarySite();
+        $site = $record && $record->site_id ? $sites->getSiteFromId($record->site_id) : null;
+        // In the backend the site that is open there. Older versions only know that one
+        $site = $site ?: (method_exists($sites, 'getSiteFromContext') ? $sites->getSiteFromContext() : $sites->getEditSite());
+        $site = $site ?: $sites->getPrimarySite();
 
         return (string) ($site->base_url ?? config('app.url'));
     }

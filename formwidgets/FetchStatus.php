@@ -20,8 +20,8 @@ class FetchStatus extends FormWidgetBase
     /** Between two clicks, whoever clicks. */
     private const PAUSE_SECONDS = 60;
 
-    /** For each of the three periods, because somebody waits. The nightly run is more patient. */
-    private const SECONDS = 15;
+    /** For each of the four periods, because somebody waits: all of them stay below a minute. The nightly run is more patient. */
+    private const SECONDS = 12;
 
     protected $defaultAlias = 'matomofetch';
 
