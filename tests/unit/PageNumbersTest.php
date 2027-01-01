@@ -417,6 +417,24 @@ class PageNumbersTest extends MatomoTestCase
         $this->assertSame('refused', $report[PageNumbers::LAST_30]->reason());
     }
 
+    public function testARunThatLostItsLockStopsAndLeavesTheOtherOne(): void
+    {
+        $answer = [self::page('https://site.example.invalid/a', 5, 4)];
+        $count = 0;
+        Http::fake(static function () use (&$count, $answer) {
+            $count++;
+            // The lease ran out and another run took over
+            \Cache::put('renick_matomo_fetching_pages', 'another', 60);
+
+            return Http::response($answer);
+        });
+
+        (new PageNumbers())->refresh(\Renick\Matomo\Classes\MatomoClient::fromSettings(), 5);
+
+        $this->assertSame(1, $count);
+        $this->assertSame('another', \Cache::get('renick_matomo_fetching_pages'));
+    }
+
     public function testVanishedPagesAreRemoved(): void
     {
         $a = [self::page('https://site.example.invalid/a', 5, 4)];

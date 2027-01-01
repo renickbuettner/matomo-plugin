@@ -112,7 +112,8 @@ class MatomoClient
      */
     public function rememberTogether(array $addresses, int $lifetime): void
     {
-        if (!$this->isComplete() || Cache::has($this->cacheKey('unreachable'))) {
+        // Without a cache the answers would be thrown away and asked for again
+        if ($lifetime <= 0 || !$this->isComplete() || Cache::has($this->cacheKey('unreachable'))) {
             return;
         }
 

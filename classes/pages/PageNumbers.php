@@ -76,7 +76,8 @@ final class PageNumbers
         if (!$client->isComplete()) {
             throw MatomoException::because('not_set_up');
         }
-        if (!Cache::add(self::LOCK, 1, self::LOCK_SECONDS)) {
+        $owner = bin2hex(random_bytes(16));
+        if (!Cache::add(self::LOCK, $owner, self::LOCK_SECONDS)) {
             throw MatomoException::because('busy');
         }
 
@@ -85,17 +86,36 @@ final class PageNumbers
             $ranges = self::ranges();
             $deadline = microtime(true) + count($ranges) * $seconds;
             foreach ($ranges as $period => $range) {
-                $report[$period] = $this->refreshPeriod($client, $period, $range, $seconds, $deadline);
+                // A run may take longer than one lease. Somebody else's run means this one was too slow
+                if (!self::renew($owner, self::LOCK_SECONDS)) {
+                    break;
+                }
+                $report[$period] = $this->refreshPeriod($client, $period, $range, $seconds, $deadline, $owner);
 
                 if ($report[$period] instanceof MatomoException && $report[$period]->reason() === 'no_answer') {
                     break;
                 }
             }
         } finally {
-            Cache::forget(self::LOCK);
+            if (Cache::get(self::LOCK) === $owner) {
+                Cache::forget(self::LOCK);
+            }
         }
 
         return $report;
+    }
+
+    /** Extends the lock of this run. False: it ran out and another run has it now */
+    private static function renew(string $owner, int $seconds): bool
+    {
+        if (!Cache::add(self::LOCK, $owner, $seconds)) {
+            if (Cache::get(self::LOCK) !== $owner) {
+                return false;
+            }
+            Cache::put(self::LOCK, $owner, $seconds);
+        }
+
+        return true;
     }
 
     /**
@@ -206,13 +226,13 @@ final class PageNumbers
      * @param array{Carbon|string, Carbon|string} $range
      * @return int|MatomoException
      */
-    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds, float $deadline = 0)
+    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds, float $deadline = 0, string $owner = '')
     {
         [$from, $to] = array_map(static fn ($day) => is_string($day) ? $day : $day->toDateString(), $range);
 
         try {
             if ($period === self::MONTHS) {
-                [$numbers, $pages] = $this->askMonths($client, $from, $to, $seconds, $deadline);
+                [$numbers, $pages] = $this->askMonths($client, $from, $to, $seconds, $deadline, $owner);
             } else {
                 // Only the report link needs the address as Matomo has it, and it is about the last 30 days
                 $numbers = [$period => $this->sums($this->ask($client, 'range', "$from,$to", $seconds), $period === self::LAST_30)];
@@ -280,13 +300,16 @@ final class PageNumbers
      * @return array{iterable<string, array>, int} pages of each month, and how many different pages there are
      * @throws MatomoException
      */
-    private function askMonths(MatomoClient $client, string $from, string $to, int $seconds, float $deadline): array
+    private function askMonths(MatomoClient $client, string $from, string $to, int $seconds, float $deadline, string $owner): array
     {
         $files = [];
         // Pages, not rows: most of them are listed in several months
         $seen = [];
 
         foreach (self::monthsBetween($from, $to) as $month) {
+            if (!self::renew($owner, self::LOCK_SECONDS)) {
+                throw MatomoException::because('busy');
+            }
             $left = min($seconds, (int) ceil($deadline - microtime(true)));
             if ($left < 1) {
                 throw MatomoException::because('no_answer');

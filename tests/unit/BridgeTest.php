@@ -6,6 +6,22 @@ use Renick\Matomo\Classes\PageViewTracker;
 
 class BridgeTest extends MatomoTestCase
 {
+    public function testTheTrackerFollowsNoRedirects(): void
+    {
+        $tracker = new \Renick\Matomo\Classes\PageViewTracker(1, 'https://matomo.example.invalid/');
+        $call = static function (string $method, array $arguments) use ($tracker) {
+            $reflection = new \ReflectionMethod($tracker, $method);
+            $reflection->setAccessible(true);
+
+            return $reflection->invokeArgs($tracker, $arguments);
+        };
+
+        foreach ([['GET', null, false], ['POST', 'token_auth=dummy', true]] as [$method, $data, $encoded]) {
+            $this->assertFalse($call('prepareCurlOptions', ['https://matomo.example.invalid/', $method, $data, $encoded])[CURLOPT_FOLLOWLOCATION]);
+            $this->assertSame(0, $call('prepareStreamOptions', [$method, $data, $encoded])['http']['follow_location']);
+        }
+    }
+
     private array $server;
 
     public function setUp(): void

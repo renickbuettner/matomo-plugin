@@ -20,4 +20,19 @@ class PageViewTracker extends MatomoTracker
     {
         $this->sendRequest($address);
     }
+
+    // The library follows redirects, and the token would go wherever one leads
+
+    protected function prepareCurlOptions(string $url, string $method, $data, bool $forcePostUrlEncoded): array
+    {
+        return [CURLOPT_FOLLOWLOCATION => false] + parent::prepareCurlOptions($url, $method, $data, $forcePostUrlEncoded);
+    }
+
+    protected function prepareStreamOptions(string $method, $data, bool $forcePostUrlEncoded): array
+    {
+        $options = parent::prepareStreamOptions($method, $data, $forcePostUrlEncoded);
+        $options['http']['follow_location'] = 0;
+
+        return $options;
+    }
 }

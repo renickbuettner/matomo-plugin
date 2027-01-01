@@ -33,4 +33,5 @@
   - 'Added: the button to fetch the page numbers shows the progress and can be cancelled'
   - 'Fixed: the token could move to another server if a save request left its field out'
   - 'Fixed: the dashboard added up pages of different hosts and unique views, and the report link used another address than Matomo'
+  - 'Fixed: server-side tracking followed redirects with the token, and a long fetch could remove the lock of another one'
   - create_page_numbers.php

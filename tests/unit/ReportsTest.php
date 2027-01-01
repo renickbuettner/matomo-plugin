@@ -7,6 +7,16 @@ use Renick\Matomo\Classes\MatomoReports;
 
 class ReportsTest extends MatomoTestCase
 {
+    public function testWithoutACacheNothingIsAskedAhead(): void
+    {
+        \Http::fake(['*' => \Http::response([])]);
+        $client = new \Renick\Matomo\Classes\MatomoClient('https://matomo.example.invalid/', 'dummy-token', 7);
+
+        $client->rememberTogether(['https://matomo.example.invalid/?a=1', 'https://matomo.example.invalid/?a=2'], 0);
+
+        \Http::assertNothingSent();
+    }
+
     private const URL = 'https://matomo.example.invalid/';
 
     public function setUp(): void

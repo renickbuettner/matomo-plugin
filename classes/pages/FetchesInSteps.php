@@ -50,7 +50,9 @@ trait FetchesInSteps
 
             throw MatomoException::because('stopped');
         }
-        Cache::put(self::LOCK, $id, self::LOCK_SECONDS);
+        if (!self::renew($id, self::LOCK_SECONDS)) {
+            throw MatomoException::because('stopped');
+        }
 
         $step = array_shift($state['queue']);
         $isEnd = false;
@@ -79,7 +81,7 @@ trait FetchesInSteps
             $this->cancel($id);
         } else {
             $this->remember($id, $state);
-            Cache::put(self::LOCK, $id, self::STEP_LOCK_SECONDS);
+            self::renew($id, self::STEP_LOCK_SECONDS);
         }
 
         $report = array_map(static fn ($result) => is_int($result) ? $result : MatomoException::because(...$result), $state['report']);
