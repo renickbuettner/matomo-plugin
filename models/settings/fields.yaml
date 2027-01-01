@@ -30,7 +30,7 @@ tabs:
       label: renick.matomo::lang.backend.settings.auth_token.label
       commentAbove: renick.matomo::lang.backend.settings.auth_token.comment
       span: left
-      type: text
+      type: matomotoken
       tab: renick.matomo::lang.backend.settings.tabs.general
 
     matomo_site_id:
@@ -45,4 +45,11 @@ tabs:
       commentAbove: renick.matomo::lang.backend.settings.container_id.comment
       span: left
       type: text
+      tab: renick.matomo::lang.backend.settings.tabs.general
+
+    _page_numbers:
+      label: renick.matomo::lang.fetch.label
+      commentAbove: renick.matomo::lang.fetch.comment
+      span: full
+      type: matomofetch
       tab: renick.matomo::lang.backend.settings.tabs.general

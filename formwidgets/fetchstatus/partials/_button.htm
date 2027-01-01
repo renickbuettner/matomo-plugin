@@ -1,0 +1,26 @@
+<?php if ($isComplete): ?>
+    <button
+        type="button"
+        class="btn btn-secondary"
+        data-matomo-fetch
+        data-start="<?= e($this->getEventHandler('onStartFetch')) ?>"
+        data-step="<?= e($this->getEventHandler('onFetchStep')) ?>"
+        data-cancel="<?= e($this->getEventHandler('onCancelFetch')) ?>">
+        <?= e(trans('renick.matomo::lang.fetch.button')) ?>
+    </button>
+
+    <dialog class="matomo-fetch" aria-labelledby="<?= e($this->getId('title')) ?>">
+        <h4 id="<?= e($this->getId('title')) ?>"><?= e(trans('renick.matomo::lang.fetch.title')) ?></h4>
+        <progress aria-labelledby="<?= e($this->getId('title')) ?>"></progress>
+        <p class="matomo-fetch-state" role="status"
+            data-progress="<?= e(trans('renick.matomo::lang.fetch.progress')) ?>"
+            data-cancelling="<?= e(trans('renick.matomo::lang.fetch.cancelling')) ?>"></p>
+        <div class="matomo-fetch-actions">
+            <button type="button" class="btn btn-secondary" data-matomo-fetch-cancel>
+                <?= e(trans('renick.matomo::lang.fetch.cancel')) ?>
+            </button>
+        </div>
+    </dialog>
+<?php else: ?>
+    <p class="form-text"><?= e(trans('renick.matomo::lang.visits.not_set_up')) ?></p>
+<?php endif ?>

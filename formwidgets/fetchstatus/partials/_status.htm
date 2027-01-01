@@ -1,0 +1,40 @@
+<?php use Renick\Matomo\Classes\Compat\Format; ?>
+<div class="table-responsive">
+    <table class="table table-sm">
+        <thead>
+            <tr>
+                <th scope="col"><?= e(trans('renick.matomo::lang.period')) ?></th>
+                <th scope="col"><?= e(trans('renick.matomo::lang.fetch.days')) ?></th>
+                <th scope="col"><?= e(trans('renick.matomo::lang.fetch.pages')) ?></th>
+                <th scope="col"><?= e(trans('renick.matomo::lang.fetch.time')) ?></th>
+            </tr>
+        </thead>
+        <tbody>
+        <?php foreach ($periods as $period): ?>
+            <?php
+                $fetch = $fetches[$period] ?? null;
+                $isFetched = $fetch && $fetch->fetched_at && $fetch->source === $source;
+            ?>
+            <tr>
+                <th scope="row"><?= e(trans('renick.matomo::lang.visits.' . $period)) ?></th>
+                <?php if ($isFetched): ?>
+                    <td><?= e(Format::day($fetch->date_from) . ' – ' . Format::day($fetch->date_to)) ?></td>
+                    <td><?= e(Format::number($fetch->pages)) ?></td>
+                    <td><?= e(Format::time($fetch->fetched_at)) ?>
+                <?php else: ?>
+                    <td colspan="2"></td>
+                    <td><?= e(trans('renick.matomo::lang.fetch.never')) ?>
+                <?php endif ?>
+                <?php if ($fetch && $fetch->error): ?>
+                    <br />
+                    <?= e(trans('renick.matomo::lang.fetch.failed', [
+                        'time' => Format::time($fetch->tried_at),
+                        'reason' => $fetch->errorText(),
+                    ])) ?>
+                <?php endif ?>
+                </td>
+            </tr>
+        <?php endforeach ?>
+        </tbody>
+    </table>
+</div>

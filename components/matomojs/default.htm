@@ -1,6 +1,6 @@
 {% if __SELF__.isLoggedInAdmin() %}
     <script>const _paq = 'disabled for admin user';</script>
-{% else %}
+{% elseif __SELF__.isReady() %}
     <script>
         var _paq = window._paq = window._paq || [];
         {% if not __SELF__.useCookies() %}

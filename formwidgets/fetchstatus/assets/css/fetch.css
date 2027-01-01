@@ -1,0 +1,14 @@
+.matomo-fetch {
+    width: min(26rem, calc(100vw - 2rem));
+    padding: 1.5rem;
+    border: 0;
+    border-radius: 6px;
+    background: var(--oc-document-content-bg, var(--bs-body-bg, #fff));
+    color: var(--bs-body-color, #333);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .3);
+}
+.matomo-fetch::backdrop { background: rgba(0, 0, 0, .45); }
+.matomo-fetch h4 { margin: 0 0 1rem; }
+.matomo-fetch progress { width: 100%; height: .75rem; }
+.matomo-fetch-state { margin: .5rem 0 1rem; min-height: 2.8em; }
+.matomo-fetch-actions { display: flex; justify-content: flex-end; }

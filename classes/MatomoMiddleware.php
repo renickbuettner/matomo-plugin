@@ -25,9 +25,9 @@ class MatomoMiddleware
                 return $next($request);
             }
 
-            Settings::instance()
-                ->getBridge()
-                ->useTracking();
+            $bridge = Settings::instance()->getBridge();
+            $bridge->sendAfterResponse();
+            $bridge->useTracking();
 
         } catch (Throwable $e) {
             // tracking must never break the page

@@ -96,13 +96,13 @@ class SettingsTest extends MatomoTestCase
         ];
     }
 
-    public function testEmptyStringsCountAsConfigured(): void
+    public function testEmptyStringsDoNotCountAsConfigured(): void
     {
-        // Documents current behaviour: saving the settings form with empty fields stores "" which isset() accepts.
+        // Saving the settings form with empty fields stores ""
         $settings = SettingsHelper::persist(['remote_url' => '', 'matomo_site_id' => '', 'auth_token' => '']);
 
-        $this->assertTrue($settings->valid);
-        $this->assertTrue($settings->report_widgets_enabled);
+        $this->assertFalse($settings->valid);
+        $this->assertFalse($settings->report_widgets_enabled);
     }
 
     public function testRulesTargetExistingFormFields(): void

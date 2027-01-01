@@ -1,0 +1,21 @@
+<input
+    type="password"
+    name="<?= e($name) ?>"
+    id="<?= e($this->formField->getId()) ?>"
+    value=""
+    class="form-control"
+    autocomplete="new-password"
+    spellcheck="false"
+    aria-describedby="<?= e($this->getId('state')) ?>"
+/>
+<p class="form-text" id="<?= e($this->getId('state')) ?>">
+    <?= e(trans('renick.matomo::lang.backend.settings.auth_token.' . ($isStored ? 'stored' : 'missing'))) ?>
+</p>
+<?php if ($isStored): ?>
+    <div class="form-check">
+        <input type="checkbox" class="form-check-input" name="<?= e($removeName) ?>" id="<?= e($this->getId('remove')) ?>" value="1" />
+        <label class="form-check-label" for="<?= e($this->getId('remove')) ?>">
+            <?= e(trans('renick.matomo::lang.backend.settings.auth_token.remove')) ?>
+        </label>
+    </div>
+<?php endif ?>

@@ -8,7 +8,7 @@ class MatomoJs extends ComponentBase
 {
     private $settings;
 
-    public function __construct(CodeBase $cmsObject = null, $properties = [])
+    public function __construct(?CodeBase $cmsObject = null, $properties = [])
     {
         $this->settings = Settings::instance();
         parent::__construct($cmsObject, $properties);
@@ -29,13 +29,19 @@ class MatomoJs extends ComponentBase
 
     public function remoteUrl(): string
     {
-        $url = (string) ($this->settings->remote_url ?? "");
+        $url = trim((string) ($this->settings->remote_url ?? ""));
         return $url === "" || substr($url, -1) === "/" ? $url : "{$url}/";
     }
 
     public function useCookies(): bool
     {
         return $this->settings->use_cookies ?? false;
+    }
+
+    /** Without an address and a site id there is nothing to load. */
+    public function isReady(): bool
+    {
+        return $this->remoteUrl() !== '' && (int) $this->matomoSiteId() > 0;
     }
 
     public function isLoggedInAdmin(): bool {

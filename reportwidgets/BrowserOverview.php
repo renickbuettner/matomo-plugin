@@ -3,6 +3,7 @@
 use Backend\Classes\ReportWidgetBase;
 use Throwable;
 use Renick\Matomo\Classes\Compat\WidgetTitle;
+use Renick\Matomo\Classes\ReportPrefetch;
 use Renick\Matomo\Models\Settings;
 
 class BrowserOverview extends ReportWidgetBase
@@ -13,6 +14,11 @@ class BrowserOverview extends ReportWidgetBase
      * @var string A unique alias to identify this widget.
      */
     protected $defaultAlias = 'matomo_browser_overview';
+
+    public function init()
+    {
+        ReportPrefetch::expect('browsers');
+    }
 
     public function render()
     {
@@ -38,6 +44,7 @@ class BrowserOverview extends ReportWidgetBase
     {
         $reports = Settings::instance()
             ->getReports();
+        ReportPrefetch::run($reports);
 
         $this->vars['browser'] = $reports->getBrowsersSummary();
         $this->vars['period'] = $reports->getPeriod(true);

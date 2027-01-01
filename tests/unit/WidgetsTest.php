@@ -4,6 +4,7 @@ use Backend\Classes\Controller;
 use Cache;
 use Dashboard\Classes\DashReport;
 use Http;
+use Renick\Matomo\Classes\Compat\Html;
 use Renick\Matomo\ReportWidgets\BrowserOverview;
 use Renick\Matomo\ReportWidgets\CampaignOverview;
 use Renick\Matomo\ReportWidgets\MostVisitedPages;
@@ -24,7 +25,10 @@ class WidgetsTest extends MatomoTestCase
 
     private function widget(string $class, array $properties = [])
     {
-        return new $class(new Controller(), $this->createMock(DashReport::class), $properties);
+        // Since October 4 a report widget also gets its place on the dashboard
+        $place = class_exists(DashReport::class) ? [$this->createMock(DashReport::class)] : [];
+
+        return new $class(new Controller(), ...array_merge($place, [$properties]));
     }
 
     public static function widgetClasses(): array
@@ -70,6 +74,19 @@ class WidgetsTest extends MatomoTestCase
             $this->markTestIncomplete('BUG: duplicate defaultAlias (BrowserOverview copies matomo_traffic_overview): ' . json_encode($aliases));
         }
         $this->assertCount(4, array_unique($aliases));
+    }
+
+    /** @dataProvider widgetClasses */
+    #[\PHPUnit\Framework\Attributes\DataProvider('widgetClasses')]
+    public function testAPlacedWidgetWithoutTokenSaysThatMatomoIsNotSetUp(string $class, string ...$unused): void
+    {
+        SettingsHelper::set(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 7]);
+        Http::fake();
+
+        $html = $this->widget($class, ['title' => 'Mine'])->render();
+
+        $this->assertStringContainsString(e(trans('renick.matomo::lang.visits.not_set_up')), $html);
+        Http::assertNothingSent();
     }
 
     public function testTrafficOverviewRendersTheVisitsDataset(): void
@@ -157,6 +174,31 @@ class WidgetsTest extends MatomoTestCase
         $this->assertArrayHasKey('error', $widget->vars, 'the error key "result" is not a date');
     }
 
+    public function testWidgetsOfOnePageAskTogether(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $widgets = array_map(fn (array $widget) => $this->widget($widget[0], ['title' => 'x']), $this->widgetClasses());
+
+        $first = reset($widgets);
+        $first->render();
+        Http::assertSentCount(4);
+
+        array_map(static fn ($widget) => $widget->render(), $widgets);
+        Http::assertSentCount(4);
+    }
+
+    public function testAFailureOfReportsAskedTogetherShowsInEachWidget(): void
+    {
+        Http::fake(['*' => Http::response(['result' => 'error', 'message' => 'Token invalid'])]);
+        $widgets = array_map(fn (array $widget) => $this->widget($widget[0], ['title' => 'x']), $this->widgetClasses());
+
+        foreach ($widgets as $widget) {
+            $widget->render();
+            $this->assertSame(trans('renick.matomo::lang.report_widgets.load_error'), $widget->vars['error'] ?? null);
+        }
+        Http::assertSentCount(4);
+    }
+
     public function testTitleIsEscaped(): void
     {
         Http::fake(['*' => Http::response([])]);
@@ -165,6 +207,23 @@ class WidgetsTest extends MatomoTestCase
 
         $this->assertStringNotContainsString('<script>alert(1)</script>', $html);
         $this->assertStringContainsString('&lt;script&gt;', $html);
+    }
+
+    public function testOnlyWebAddressesBecomeLinks(): void
+    {
+        foreach (["javascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "\x01javascript:alert(1)", "java script:alert(1)", " java\tscript:alert(1)", "\x00 javascript:alert(1)", 'java%20script:alert(1)', "https:/\t alert", ' data:text/html,x', 'news', ''] as $address) {
+            $this->assertSame('', Html::safeUrl($address), json_encode($address));
+        }
+        foreach (['https://example.invalid/a?b=1', 'HTTP://example.invalid', '//example.invalid/a', '/a'] as $address) {
+            $this->assertSame($address, Html::safeUrl($address));
+        }
+        // Always an address of the web, never a script
+        foreach ([
+            'https://example.invalid/a b' => 'https://example.invalid/a%20b', " \nhttps://example.invalid/a  b\t " => 'https://example.invalid/a%20%20b',
+            "/a\tb c" => '/ab%20c', "/\t/example.invalid" => '//example.invalid', '/ /example.invalid' => '/%20/example.invalid',
+        ] as $address => $safe) {
+            $this->assertSame($safe, Html::safeUrl($address));
+        }
     }
 
     public function testMatomoDataIsEscapedInTheWidgets(): void

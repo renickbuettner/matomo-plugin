@@ -32,17 +32,18 @@ class PluginTest extends MatomoTestCase
         $this->assertStringContainsString('matomo', $item['keywords']);
     }
 
-    public function testPermissionsAreRegisteredForDevelopers(): void
+    public function testPermissionsAreRegistered(): void
     {
         $permissions = $this->plugin()->registerPermissions();
 
         $this->assertEqualsCanonicalizing(
-            ['renick.matomo.permissions.report_widgets', 'renick.matomo.permissions.manage_settings'],
+            ['renick.matomo.permissions.report_widgets', 'renick.matomo.permissions.page_numbers', 'renick.matomo.permissions.manage_settings'],
             array_keys($permissions)
         );
         foreach ($permissions as $code => $permission) {
             $this->assertSame('renick.matomo::lang.permissions.tab', $permission['tab'], $code);
-            $this->assertSame(['developer'], $permission['roles'], $code);
+            $roles = $code === 'renick.matomo.permissions.page_numbers' ? ['developer', 'publisher'] : ['developer'];
+            $this->assertSame($roles, $permission['roles'], $code);
             $this->assertNotSame($permission['label'], trans($permission['label']), "label of $code is translated");
         }
     }
@@ -68,16 +69,21 @@ class PluginTest extends MatomoTestCase
         $this->assertSame([], $this->plugin()->registerNavigation());
     }
 
-    public function testReportWidgetsAreNotRegisteredWithoutConfiguration(): void
+    public function testReportWidgetsStayRegisteredWithoutConfiguration(): void
     {
-        $this->assertSame([], $this->plugin()->registerReportWidgets());
+        // Placed widgets would otherwise be unknown to October
+        $this->assertCount(4, $this->plugin()->registerReportWidgets());
     }
 
-    public function testReportWidgetsAreNotRegisteredWithoutAuthToken(): void
+    public function testTheReadyMadeDashboardNeedsAConfiguration(): void
     {
-        SettingsHelper::set(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 1]);
+        $without = $this->plugin()->registerDashboards();
+        $this->assertSame([], $without['dashboards']);
+        $this->assertNotEmpty($without['dataSources']);
 
-        $this->assertSame([], $this->plugin()->registerReportWidgets());
+        SettingsHelper::set(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 1, 'auth_token' => 'abc']);
+
+        $this->assertArrayHasKey('matomo', $this->plugin()->registerDashboards()['dashboards']);
     }
 
     public function testReportWidgetsAreRegisteredWithCompleteConfiguration(): void
@@ -107,6 +113,19 @@ class PluginTest extends MatomoTestCase
         $this->assertFalse($kernel->hasMiddleware(\Renick\Matomo\Classes\MatomoMiddleware::class));
     }
 
+    public function testFetchesOnceANightIfItIsSetUp(): void
+    {
+        $schedule = new \Illuminate\Console\Scheduling\Schedule();
+        $this->plugin()->registerSchedule($schedule);
+        [$event] = $schedule->events();
+
+        $this->assertStringContainsString('renick:matomo:fetch-pages', $event->command);
+        $this->assertSame('50 4 * * *', $event->expression);
+        $this->assertFalse($event->filtersPass($this->app));
+        SettingsHelper::set(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 1, 'auth_token' => 'abc']);
+        $this->assertTrue($event->filtersPass($this->app));
+    }
+
     public function testLanguageFilesHaveTheSameKeys(): void
     {
         $en = \Illuminate\Support\Arr::dot(require __DIR__ . '/../../lang/en/lang.php');
@@ -121,7 +140,7 @@ class PluginTest extends MatomoTestCase
         $root = __DIR__ . '/../..';
         $files = array_merge(
             glob("$root/*.php"), glob("$root/*/*.php"), glob("$root/*/*/*.php"), glob("$root/*/*/*.htm"),
-            glob("$root/*/*/*/*.htm"), glob("$root/models/settings/*.yaml")
+            glob("$root/*/*/*/*.htm"), glob("$root/models/settings/*.yaml"), glob("$root/dashboards/*.yaml")
         );
         $missing = [];
         foreach ($files as $file) {
