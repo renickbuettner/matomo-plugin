@@ -1,5 +1,6 @@
 <?php namespace Renick\Matomo\Classes\Pages;
 
+use Backend\Widgets\ListStructure;
 use Event;
 use Renick\Matomo\Classes\Compat\Format;
 use Renick\Matomo\Classes\Visits;
@@ -34,7 +35,7 @@ final class VisitsColumn
         Event::listen('backend.list.extendRecords', static function ($list, $records) {
             foreach ($list->getVisibleColumns() as $column) {
                 if ($column->type === self::TYPE) {
-                    self::load($records, (string) $column->address);
+                    self::load(self::rendered($list, $records), (string) $column->address);
                 }
             }
         });
@@ -86,6 +87,21 @@ final class VisitsColumn
         return $fetch === null ? $text : $text . ', ' . trans('renick.matomo::lang.visits.' . ($visits->isStale() ? 'stale_since' : 'fetched_on'), [
             'time' => Format::time($fetch->fetched_at, 'L LT'),
         ]);
+    }
+
+    /** A tree hands over its first level, the open branches below are shown too. */
+    private static function rendered($list, iterable $records): array
+    {
+        $isTree = $list instanceof ListStructure && $list->useStructure && $list->showTree;
+        $all = [];
+        foreach ($records as $record) {
+            $all[] = $record;
+            if ($isTree && $list->isTreeNodeExpanded($record)) {
+                $all = array_merge($all, self::rendered($list, $record->getChildren()));
+            }
+        }
+
+        return $all;
     }
 
     private static function load(iterable $records, string $address): void

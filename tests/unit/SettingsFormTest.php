@@ -5,6 +5,7 @@ use Backend\Widgets\Form;
 use Cache;
 use Http;
 use Renick\Matomo\Classes\Pages\PageNumbers;
+use Renick\Matomo\Models\PageFetch;
 use Renick\Matomo\Models\PageNumber;
 use Renick\Matomo\Models\Settings;
 
@@ -183,6 +184,56 @@ class SettingsFormTest extends MatomoTestCase
 
         $this->assertNull($widget->onFetchStep()['matomoFetch']['next']);
         $this->assertFalse(\Cache::has('renick_matomo_fetching_pages'));
+    }
+
+    /** Several web servers share the cache but not always the disk. */
+    public function testAMissingFileOfAMonthKeepsAllMonths(): void
+    {
+        $widget = $this->startableWidget();
+        $this->postData(['run' => $widget->onStartFetch()['matomoFetch']['id']]);
+        do {
+            $answer = $widget->onFetchStep()['matomoFetch'];
+        } while ($answer['next'] !== 'store');
+        \File::deleteDirectory(storage_path('temp/renick-matomo-fetch'));
+
+        $this->assertNull($widget->onFetchStep()['matomoFetch']['next']);
+        $this->assertSame(0, PageNumber::where('period', 'like', '20%')->count());
+        $this->assertSame('not_stored', PageFetch::where('period', 'months')->first()->error);
+    }
+
+    /**
+     * During the first range, and during the last month.
+     *
+     * @testWith [1]
+     *           [15]
+     */
+    public function testAStepThatLostItsLockStoresNothing(int $step): void
+    {
+        $count = 0;
+        $pages = [['label' => 'a', 'nb_hits' => 5, 'nb_visits' => 4, 'url' => 'https://site.example.invalid/a']];
+        $month = PageNumbers::ranges()['months'][1]->format('Y-m');
+        $widget = $this->startableWidget(static function ($request) use (&$count, $step, $pages, $month) {
+            if (++$count === $step) {
+                \Cache::put('renick_matomo_fetching_pages', 'another', 60);
+            }
+
+            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+            if ($query['period'] === 'range') {
+                return Http::response($pages);
+            }
+            $asked = substr($query['date'], 0, 7);
+
+            return Http::response([$asked => $asked === $month ? $pages : []]);
+        });
+        $this->postData(['run' => $widget->onStartFetch()['matomoFetch']['id']]);
+        $steps = 0;
+        do {
+            $answer = $widget->onFetchStep()['matomoFetch'];
+        } while ($answer['next'] !== null && ++$steps < 20);
+
+        $this->assertSame($step, $count, 'nothing is asked afterwards');
+        $this->assertSame($step === 1 ? 0 : 3, PageNumber::count());
+        $this->assertSame('another', \Cache::get('renick_matomo_fetching_pages'));
     }
 
     private function startableWidget(?\Closure $matomo = null)

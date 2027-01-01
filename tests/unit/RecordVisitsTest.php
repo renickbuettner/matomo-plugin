@@ -195,6 +195,39 @@ class RecordVisitsTest extends MatomoTestCase
         $this->assertSame('Matomo is not set up', VisitsColumn::cell(null, $column, ArticleModel::stored()));
     }
 
+    /** A tree hands over its first level only, the open branches are shown all the same. */
+    public function testATreeLoadsTheRecordsOfOpenBranchesToo(): void
+    {
+        $node = static fn (string $name, array $children = []) => new class ($name, $children) {
+            public function __construct(public string $name, private array $children)
+            {
+            }
+
+            public function getChildren(): array
+            {
+                return $this->children;
+            }
+        };
+        $tree = new class () extends \Backend\Widgets\ListStructure {
+            public function __construct()
+            {
+            }
+
+            public function isTreeNodeExpanded($node)
+            {
+                return $node->name !== 'closed';
+            }
+        };
+        $records = [$node('open', [$node('child', [$node('grandchild')])]), $node('closed', [$node('hidden')])];
+        $rendered = new \ReflectionMethod(VisitsColumn::class, 'rendered');
+        $rendered->setAccessible(true);
+        $names = static fn () => array_column($rendered->invoke(null, $tree, $records), 'name');
+
+        $this->assertSame(['open', 'child', 'grandchild', 'closed'], $names());
+        $tree->showTree = false;
+        $this->assertSame(['open', 'closed'], $names());
+    }
+
     public function testWithoutPermissionThereIsNoColumn(): void
     {
         $this->login([]);

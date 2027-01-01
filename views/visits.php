@@ -14,7 +14,8 @@ $label = static fn (string $what, string $period) => '<span>' . $text($what) . '
 $number = static fn (?int $value) => $value === null ? $text('none') : e(Format::number($value));
 $state = $visits->state();
 $isKnown = $state === PageVisits::KNOWN;
-$hasFigures = $isKnown || ($state === PageVisits::NO_DATA && $visits->hasOlderNumbers());
+// Without a page with visitors in the last 30 days, a first run stores the older periods only
+$hasFigures = $isKnown || (in_array($state, [PageVisits::NO_DATA, PageVisits::NOT_FETCHED], true) && $visits->hasOlderNumbers());
 $fetch = $visits->fetch();
 $months = $visits->fetch(PageNumbers::MONTHS);
 $change = $visits->change();
@@ -40,7 +41,7 @@ $days = static fn (string $name, $fetch) => ucfirst($text($name)) . ': ' . $text
             <dt><?= $label('views', 'last30') ?></dt>
             <?php if (!$isKnown): ?>
                 <dd><?= $text('none') ?></dd>
-                <dd class="is-note"><?= $text('no_data_lately') ?></dd>
+                <dd class="is-note"><?= $text($fetch ? 'no_data_lately' : 'not_fetched_short') ?></dd>
             <?php else: ?>
                 <dd class="is-main">
                     <?= $number($visits->views()) ?>
@@ -115,16 +116,18 @@ $days = static fn (string $name, $fetch) => ucfirst($text($name)) . ': ' . $text
         <?php endif ?>
     </p>
 <?php endif ?>
-<?php if ($fetch && $state !== PageVisits::NO_ADDRESS): ?>
+<?php if (($fetch || $hasFigures) && $state !== PageVisits::NO_ADDRESS): ?>
     <div class="matomo-visits-about">
-        <p>
-            <?= $days('last30', $fetch) ?>
-            <?php if ($visits->isStale()): ?><strong><?= $text('stale') ?></strong><?php endif ?>
-            <a href="<?= e($visits->reportLink()) ?>" target="_blank" rel="noopener noreferrer"><?= $text($visits->hasOwnReport() ? 'report' : 'report_all') ?></a>
-        </p>
+        <?php if ($fetch): ?>
+            <p>
+                <?= $days('last30', $fetch) ?>
+                <?php if ($visits->isStale()): ?><strong><?= $text('stale') ?></strong><?php endif ?>
+                <a href="<?= e($visits->reportLink()) ?>" target="_blank" rel="noopener noreferrer"><?= $text($visits->hasOwnReport() ? 'report' : 'report_all') ?></a>
+            </p>
+        <?php endif ?>
         <?php // After a failure the numbers of a period stay, and then they are older than the others ?>
         <?php foreach ($hasFigures ? ['last12m' => $visits->fetch(PageNumbers::LAST_YEAR), 'per_month' => $bars ? $months : null] : [] as $name => $other): ?>
-            <?php if ($other && $other->date_to !== $fetch->date_to): ?>
+            <?php if ($other && (!$fetch || $other->date_to !== $fetch->date_to)): ?>
                 <p><?= $days($name, $other) ?></p>
             <?php endif ?>
         <?php endforeach ?>

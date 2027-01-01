@@ -213,12 +213,17 @@ class MatomoClient
     private function rememberFailure(string $key, MatomoException $exception, float $seconds): void
     {
         // Nobody there concerns every report, a slow answer only this one
-        $isUnreachable = $exception->reason() === 'no_answer' && $seconds < self::CONNECT_SECONDS + 1;
         Cache::put(
-            $isUnreachable ? $this->cacheKey('unreachable') : $key . '_failed',
+            self::isUnreachable($exception, $seconds) ? $this->cacheKey('unreachable') : $key . '_failed',
             [$exception->reason(), $exception->replace()],
             self::FAILED_SECONDS
         );
+    }
+
+    /** No connection at all, as far as the time it took tells. */
+    public static function isUnreachable(MatomoException $exception, float $seconds): bool
+    {
+        return $exception->reason() === 'no_answer' && $seconds < self::CONNECT_SECONDS + 1;
     }
 
     /** The token is part of it, so a corrected one works at once. */

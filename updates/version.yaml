@@ -34,4 +34,6 @@
   - 'Fixed: the token could move to another server if a save request left its field out'
   - 'Fixed: the dashboard added up pages of different hosts and unique views, and the report link used another address than Matomo'
   - 'Fixed: server-side tracking followed redirects with the token, and a long fetch could remove the lock of another one'
+  - 'Fixed: a fetch in steps or one that lost its lock could replace numbers with incomplete or older ones'
+  - 'Fixed: a slow answer ended the whole fetch, older numbers stayed hidden, and trees and long lists asked the database per record'
   - create_page_numbers.php

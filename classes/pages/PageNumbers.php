@@ -29,6 +29,7 @@ final class PageNumbers
     private const PATH_LENGTH = 2000;
     /** A multiple of the rows of one insert. */
     private const BLOCK = 600;
+    private const HASHES = 900;
     private const LOCK = 'renick_matomo_fetching_pages';
     private const LOCK_SECONDS = 900;
     /** A run in steps frees the lock sooner, because its browser may be gone. */
@@ -88,11 +89,13 @@ final class PageNumbers
             foreach ($ranges as $period => $range) {
                 // A run may take longer than one lease. Somebody else's run means this one was too slow
                 if (!self::renew($owner, self::LOCK_SECONDS)) {
+                    $report[$period] = MatomoException::because('busy');
                     break;
                 }
-                $report[$period] = $this->refreshPeriod($client, $period, $range, $seconds, $deadline, $owner);
+                $start = microtime(true);
+                $report[$period] = $this->refreshPeriod($client, $period, $range, $seconds, $owner, $deadline);
 
-                if ($report[$period] instanceof MatomoException && $report[$period]->reason() === 'no_answer') {
+                if (self::endsTheRun($report[$period], microtime(true) - $start)) {
                     break;
                 }
             }
@@ -103,6 +106,17 @@ final class PageNumbers
         }
 
         return $report;
+    }
+
+    /**
+     * Nobody there, or another run has the lock: the other periods would fare no better. A slow answer only concerns its period.
+     *
+     * @param int|MatomoException $result of a period
+     */
+    private static function endsTheRun($result, float $seconds): bool
+    {
+        return $result instanceof MatomoException
+            && ($result->reason() === 'busy' || MatomoClient::isUnreachable($result, $seconds));
     }
 
     /** Extends the lock of this run. False: it ran out and another run has it now */
@@ -181,10 +195,14 @@ final class PageNumbers
         $fetches = $this->fetches($client);
 
         for ($try = 1; ; $try++) {
-            $rows = !$fetches || !$hashes ? [] : PageNumber::whereIn('path_hash', $hashes)
-                ->when(!$withMonths, static fn ($query) => $query->where('period', 'not like', self::MONTH_PATTERN))
-                // Plain rows: models take several times as long for a list with many records
-                ->toBase()->get(['id', 'period', 'host', 'path_hash', 'path', 'views', 'visits'])->groupBy('path_hash')->all();
+            $rows = [];
+            // A list without pages may have more records than SQLite takes values
+            foreach ($fetches ? array_chunk($hashes, self::HASHES) : [] as $chunk) {
+                $rows += PageNumber::whereIn('path_hash', $chunk)
+                    ->when(!$withMonths, static fn ($query) => $query->where('period', 'not like', self::MONTH_PATTERN))
+                    // Plain rows: models take several times as long for a list with many records
+                    ->toBase()->get(['id', 'period', 'host', 'path_hash', 'path', 'views', 'visits'])->groupBy('path_hash')->all();
+            }
 
             $after = $this->fetches($client);
             if ($try === 3 || $versions($after) === $versions($fetches)) {
@@ -226,7 +244,7 @@ final class PageNumbers
      * @param array{Carbon|string, Carbon|string} $range
      * @return int|MatomoException
      */
-    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds, float $deadline = 0, string $owner = '')
+    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds, string $owner, float $deadline = 0)
     {
         [$from, $to] = array_map(static fn ($day) => is_string($day) ? $day : $day->toDateString(), $range);
 
@@ -239,7 +257,7 @@ final class PageNumbers
                 $pages = count($numbers[$period]);
             }
 
-            return $this->storeIfAny($client, $period, $numbers, $pages, $from, $to);
+            return $this->storeIfAny($client, $period, $numbers, $pages, $from, $to, $owner);
         } catch (MatomoException $exception) {
             $this->noteFailure($period, $exception);
 
@@ -251,7 +269,7 @@ final class PageNumbers
      * @param iterable<string, array> $numbers as for store()
      * @throws MatomoException
      */
-    private function storeIfAny(MatomoClient $client, string $period, iterable $numbers, int $pages, string $from, string $to): int
+    private function storeIfAny(MatomoClient $client, string $period, iterable $numbers, int $pages, string $from, string $to, string $owner): int
     {
         if (!$pages) {
             throw MatomoException::because('no_pages');
@@ -260,13 +278,17 @@ final class PageNumbers
         $this->store($period, $numbers, [
             'source' => $client->source(), 'date_from' => $from, 'date_to' => $to,
             'pages' => $pages, 'fetched_at' => $now, 'tried_at' => $now, 'error' => null,
-        ]);
+        ], $owner);
 
         return $pages;
     }
 
     private function noteFailure(string $period, MatomoException $exception): void
     {
+        // Says nothing about the numbers: the other run notes its own failures
+        if ($exception->reason() === 'busy') {
+            return;
+        }
         try {
             $fetch = PageFetch::firstOrNew(['period' => $period]);
             $fetch->tried_at = Carbon::now();
@@ -377,15 +399,15 @@ final class PageNumbers
     }
 
     /**
-     * All or nothing.
+     * All or nothing, and nothing if the lock went to another run meanwhile: its numbers are newer.
      *
      * @param iterable<string, array> $numbers pages of each period, those of a month in several blocks
      * @throws MatomoException
      */
-    private function store(string $period, iterable $numbers, array $state): void
+    private function store(string $period, iterable $numbers, array $state, string $owner): void
     {
         try {
-            Db::transaction(static function () use ($period, $numbers, $state) {
+            Db::transaction(static function () use ($period, $numbers, $state, $owner) {
                 PageFetch::updateOrCreate(['period' => $period], $state);
                 // Of the months all, so those that are too old go too
                 PageNumber::where('period', 'like', $period === self::MONTHS ? self::MONTH_PATTERN : $period)->delete();
@@ -394,6 +416,10 @@ final class PageNumbers
                     foreach (array_chunk($pages, 150) as $chunk) {
                         PageNumber::insert(array_map(static fn (array $page) => ['period' => $key] + $page, $chunk));
                     }
+                }
+                // At the end: the transaction takes back what was written
+                if (Cache::get(self::LOCK) !== $owner) {
+                    throw MatomoException::because('busy');
                 }
             });
         } catch (QueryException $exception) {
@@ -451,7 +477,9 @@ final class PageNumbers
             ];
             $views = max(0, (int) ($row['nb_hits'] ?? 0));
             // Cut off it would be another address
-            if ($asMatomoHasIt && $views > ($most[$key] ?? -1) && preg_match('#^https?://#i', $row['url']) && mb_strlen($row['url']) <= self::PATH_LENGTH) {
+            if ($asMatomoHasIt && $views > ($most[$key] ?? -1) && mb_strlen($row['url']) <= self::PATH_LENGTH
+                // PostgreSQL refuses a NUL, and with it all other pages
+                && preg_match('#^https?://[^\x00-\x1F\x7F]*$#i', $row['url'])) {
                 $most[$key] = $views;
                 $pages[$key]['path'] = $row['url'];
             }

@@ -429,10 +429,82 @@ class PageNumbersTest extends MatomoTestCase
             return Http::response($answer);
         });
 
-        (new PageNumbers())->refresh(\Renick\Matomo\Classes\MatomoClient::fromSettings(), 5);
+        $report = (new PageNumbers())->refresh(\Renick\Matomo\Classes\MatomoClient::fromSettings(), 5);
 
         $this->assertSame(1, $count);
         $this->assertSame('another', \Cache::get('renick_matomo_fetching_pages'));
+        $this->assertSame(['busy'], array_map(static fn ($result) => $result->reason(), array_values(PageNumbers::failures($report))));
+        $this->assertSame(0, PageNumber::count(), 'the other run has newer numbers');
+        $this->assertSame(0, PageFetch::count(), 'nothing to note either');
+    }
+
+    public function testTheLockLostBetweenTwoPeriodsIsReported(): void
+    {
+        $answer = [self::page('https://site.example.invalid/a', 5, 4)];
+        Http::fake(['*' => Http::response($answer)]);
+        // Right after the first period is stored
+        \Event::listen(\Illuminate\Database\Events\TransactionCommitted::class, static fn () => \Db::transactionLevel() || \Cache::put('renick_matomo_fetching_pages', 'another', 60));
+
+        $report = (new PageNumbers())->refresh(MatomoClient::fromSettings(), 5);
+
+        $this->assertSame(1, $report['last30']);
+        $this->assertSame('busy', PageNumbers::failures($report)['before30']->reason());
+    }
+
+    /** Takes a few seconds, because only the time tells a slow answer from nobody there. */
+    public function testASlowAnswerOnlyFailsItsPeriod(): void
+    {
+        $count = 0;
+        Http::fake(static function () use (&$count) {
+            if (++$count === 1) {
+                sleep(MatomoClient::CONNECT_SECONDS + 1);
+                throw new \Illuminate\Http\Client\ConnectionException('timed out');
+            }
+
+            return Http::response([self::page('https://site.example.invalid/a', 5, 4)]);
+        });
+
+        $report = (new PageNumbers())->refresh(MatomoClient::fromSettings(), 10);
+
+        $this->assertSame('no_answer', $report['last30']->reason());
+        $this->assertSame([1, 1], [$report['before30'], $report['last12m']]);
+    }
+
+    /** Older SQLite takes 999 values at once, and a list does not have to be paginated. */
+    public function testMorePagesThanFitIntoOneQuery(): void
+    {
+        $this->refresh([self::page('https://site.example.invalid/1', 5, 4), self::page('https://site.example.invalid/1500', 7, 4)], [], []);
+        $addresses = array_map(static fn (int $i) => [PageAddress::parse("/$i")], range(1, 1500));
+        \Db::enableQueryLog();
+
+        $found = (new PageNumbers())->find($addresses);
+
+        $this->assertLessThanOrEqual(999, max(array_map(static fn (array $query) => count($query['bindings']), \Db::getQueryLog())));
+        \Db::disableQueryLog();
+        $this->assertSame([5, 7], [$found[0]->views(), $found[1499]->views()]);
+    }
+
+    public function testAnAddressWithANulIsNotKeptAsItIs(): void
+    {
+        $this->refresh([self::page("https://site.example.invalid/a\0b", 5, 4)], [], []);
+
+        $this->assertSame(['/ab'], PageNumber::where('period', 'last30')->pluck('path')->all());
+    }
+
+    /** A first run finds no page in the last 30 days, but older ones. */
+    public function testOlderNumbersAreShownWithoutTheLast30Days(): void
+    {
+        $a = [self::page('https://site.example.invalid/a', 5, 4)];
+        $this->refresh([], [], $a, ['2026-01' => $a]);
+        $this->login(['renick.matomo.permissions.page_numbers']);
+
+        $html = Visits::render(Visits::forAddress('/a'));
+
+        foreach (['not fetched yet', 'Views per month', 'Last 12 months: ', 'Views per month: '] as $text) {
+            $this->assertStringContainsString($text, $html);
+        }
+        $this->assertStringNotContainsString('No numbers were fetched', $html);
+        $this->assertStringNotContainsString('in Matomo</a>', $html);
     }
 
     public function testVanishedPagesAreRemoved(): void

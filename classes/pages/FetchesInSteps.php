@@ -2,6 +2,7 @@
 
 use Cache;
 use File;
+use Log;
 use Renick\Matomo\Classes\MatomoClient;
 use Renick\Matomo\Classes\MatomoException;
 use Renick\Matomo\Models\PageFetch;
@@ -27,12 +28,11 @@ trait FetchesInSteps
         }
         // Left over by a run nobody finished. Only who holds the lock is here
         File::deleteDirectory(self::folder());
-        File::makeDirectory(self::folder(), 0755, true);
 
         $ranges = array_map(static fn (array $range) => [$range[0]->toDateString(), $range[1]->toDateString()], self::ranges());
         [$from, $to] = $ranges[self::MONTHS];
         $queue = array_merge(array_diff(array_keys($ranges), [self::MONTHS]), self::monthsBetween($from, $to), [self::STEP_STORE]);
-        $this->remember($id, ['source' => $client->source(), 'ranges' => $ranges, 'queue' => $queue, 'total' => count($queue), 'report' => []]);
+        $this->remember($id, ['source' => $client->source(), 'ranges' => $ranges, 'queue' => $queue, 'total' => count($queue), 'report' => [], 'months' => []]);
 
         return ['id' => $id, 'total' => count($queue), 'next' => $queue[0]];
     }
@@ -57,16 +57,16 @@ trait FetchesInSteps
         $step = array_shift($state['queue']);
         $isEnd = false;
         if (isset($state['ranges'][$step])) {
-            $result = $this->refreshPeriod($client, $step, $state['ranges'][$step], $seconds);
+            $start = microtime(true);
+            $result = $this->refreshPeriod($client, $step, $state['ranges'][$step], $seconds, $id);
             $state['report'][$step] = $result instanceof MatomoException ? [$result->reason(), $result->replace()] : $result;
-            // Nobody there, the other steps would only wait for the same
-            $isEnd = $result instanceof MatomoException && $result->reason() === 'no_answer';
+            $isEnd = self::endsTheRun($result, microtime(true) - $start);
         } else {
             try {
                 if ($step === self::STEP_STORE) {
-                    $state['report'][self::MONTHS] = $this->storeMonths($client, $state['ranges'][self::MONTHS]);
-                } else {
-                    $this->keepMonth($client, $step, $state['ranges'][self::MONTHS][1], $seconds);
+                    $state['report'][self::MONTHS] = $this->storeMonths($client, $state['ranges'][self::MONTHS], $state['months'], $id);
+                } elseif ($this->keepMonth($client, $step, $state['ranges'][self::MONTHS][1], $seconds, $id)) {
+                    $state['months'][] = $step;
                 }
             } catch (MatomoException $exception) {
                 $this->noteFailure(self::MONTHS, $exception);
@@ -112,35 +112,47 @@ trait FetchesInSteps
         Cache::put(self::stateKey($id), $state, self::STEP_LOCK_SECONDS);
     }
 
-    /** @throws MatomoException */
-    private function keepMonth(MatomoClient $client, string $month, string $to, int $seconds): void
+    /**
+     * @return bool false: Matomo has no entry for this month
+     * @throws MatomoException
+     */
+    private function keepMonth(MatomoClient $client, string $month, string $to, int $seconds, string $id): bool
     {
-        foreach ($this->askMonth($client, $month, $to, $seconds) as $sums) {
-            $this->keep($sums, fopen(self::folder() . "/$month", 'w+') ?: null);
+        $months = $this->askMonth($client, $month, $to, $seconds);
+        foreach ($months as $sums) {
+            File::makeDirectory(self::folder($id), 0755, true, true);
+            $this->keep($sums, fopen(self::folder($id) . "/$month", 'w+') ?: null);
         }
+
+        return $months !== [];
     }
 
     /**
      * @param array{string, string} $range
+     * @param string[] $kept months that have a file
      * @return int number of pages
      * @throws MatomoException
      */
-    private function storeMonths(MatomoClient $client, array $range): int
+    private function storeMonths(MatomoClient $client, array $range, array $kept, string $id): int
     {
         [$from, $to] = $range;
         $files = [];
         // Pages, not rows: most of them are listed in several months
         $seen = [];
-        foreach (self::monthsBetween($from, $to) as $month) {
-            if (is_file(self::folder() . "/$month")) {
-                $files[$month] = fopen(self::folder() . "/$month", 'r');
+        foreach ($kept as $month) {
+            // Several web servers share the cache but not always the disk. Without one month the others must not replace all twelve
+            if (!is_file(self::folder($id) . "/$month")) {
+                Log::error('[Renick.Matomo] The temporary file of ' . $month . ' is gone');
+
+                throw MatomoException::because('not_stored');
             }
+            $files[$month] = fopen(self::folder($id) . "/$month", 'r');
         }
         foreach (self::kept($files) as $pages) {
             $seen += array_fill_keys(array_keys($pages), true);
         }
 
-        return $this->storeIfAny($client, self::MONTHS, self::kept($files), count($seen), $from, $to);
+        return $this->storeIfAny($client, self::MONTHS, self::kept($files), count($seen), $from, $to, $id);
     }
 
     private static function stateKey(string $id): string
@@ -148,8 +160,9 @@ trait FetchesInSteps
         return "renick_matomo_fetch_run_$id";
     }
 
-    private static function folder(): string
+    /** One for each run, so nothing of an earlier one counts */
+    private static function folder(string $id = ''): string
     {
-        return storage_path('temp/renick-matomo-fetch');
+        return storage_path('temp/renick-matomo-fetch' . ($id === '' ? '' : "/$id"));
     }
 }
