@@ -23,7 +23,7 @@ trait FetchesInSteps
             throw MatomoException::because('not_set_up');
         }
         $id = bin2hex(random_bytes(16));
-        if (!Cache::add(self::LOCK, $id, self::STEP_LOCK_SECONDS)) {
+        if (!self::acquire($id, self::STEP_LOCK_SECONDS)) {
             throw MatomoException::because('busy');
         }
         // Left over by a run nobody finished. Only who holds the lock is here
@@ -92,12 +92,13 @@ trait FetchesInSteps
     /** Ends a run. What is stored already stays, the months only change at the very end. */
     public function cancel(string $id): bool
     {
-        if (Cache::get(self::LOCK) !== $id) {
+        if (!self::release($id)) {
             return false;
         }
-        File::deleteDirectory(self::folder());
+        // Only its own files: the next run may have started already
+        File::deleteDirectory(self::folder($id));
+        @rmdir(self::folder());
         Cache::forget(self::stateKey($id));
-        Cache::forget(self::LOCK);
 
         return true;
     }

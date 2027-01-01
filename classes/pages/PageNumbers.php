@@ -78,7 +78,7 @@ final class PageNumbers
             throw MatomoException::because('not_set_up');
         }
         $owner = bin2hex(random_bytes(16));
-        if (!Cache::add(self::LOCK, $owner, self::LOCK_SECONDS)) {
+        if (!self::acquire($owner, self::LOCK_SECONDS)) {
             throw MatomoException::because('busy');
         }
 
@@ -100,9 +100,7 @@ final class PageNumbers
                 }
             }
         } finally {
-            if (Cache::get(self::LOCK) === $owner) {
-                Cache::forget(self::LOCK);
-            }
+            self::release($owner);
         }
 
         return $report;
@@ -119,17 +117,33 @@ final class PageNumbers
             && ($result->reason() === 'busy' || MatomoClient::isUnreachable($result, $seconds));
     }
 
+    private static function acquire(string $owner, int $seconds): bool
+    {
+        return self::guarded(static fn () => Cache::add(self::LOCK, $owner, $seconds));
+    }
+
     /** Extends the lock of this run. False: it ran out and another run has it now */
     private static function renew(string $owner, int $seconds): bool
     {
-        if (!Cache::add(self::LOCK, $owner, $seconds)) {
-            if (Cache::get(self::LOCK) !== $owner) {
-                return false;
+        return self::guarded(static function () use ($owner, $seconds) {
+            if (Cache::add(self::LOCK, $owner, $seconds)) {
+                return true;
             }
-            Cache::put(self::LOCK, $owner, $seconds);
-        }
 
-        return true;
+            return Cache::get(self::LOCK) === $owner && Cache::put(self::LOCK, $owner, $seconds);
+        });
+    }
+
+    /** False: the lock is not the one of this run */
+    private static function release(string $owner): bool
+    {
+        return self::guarded(static fn () => Cache::get(self::LOCK) === $owner && Cache::forget(self::LOCK));
+    }
+
+    /** One run after the other, so the lock cannot change hands between reading its owner and writing it. */
+    private static function guarded(\Closure $action): bool
+    {
+        return Cache::lock(self::LOCK . '_guard', 10)->block(5, $action);
     }
 
     /**
