@@ -47,7 +47,17 @@ class MatomoReports
         return $this->client->remember($url, $this->cache_seconds);
     }
 
-    public function getVisitsSummary(): array
+    /**
+     * Asks for several reports at once and keeps the answers for the methods below.
+     *
+     * @param string[] $reports visits, browsers, campaigns, pages
+     */
+    public function prefetch(array $reports): void
+    {
+        $this->client->rememberTogether(array_map(fn (string $report) => $this->reportURL($report), $reports), $this->cache_seconds);
+    }
+
+    private function reportURL(string $report): string
     {
         $date = match ($this->period) {
             'week' => 'last7',
@@ -56,22 +66,32 @@ class MatomoReports
             default => 'today',
         };
 
-        return $this->getRemoteData($this->getRemoteURL('VisitsSummary.getVisits', 'day', $date));
+        return match ($report) {
+            'visits' => $this->getRemoteURL('VisitsSummary.getVisits', 'day', $date),
+            'browsers' => $this->getRemoteURL('DevicesDetection.getBrowsers'),
+            'campaigns' => $this->getRemoteURL('Referrers.getCampaigns'),
+            'pages' => $this->getRemoteURL('Actions.getPageUrls', null, 'today', '&flat=1'),
+        };
+    }
+
+    public function getVisitsSummary(): array
+    {
+        return $this->getRemoteData($this->reportURL('visits'));
     }
 
     public function getBrowsersSummary(): array
     {
-        return $this->getRemoteData($this->getRemoteURL('DevicesDetection.getBrowsers'));
+        return $this->getRemoteData($this->reportURL('browsers'));
     }
 
     public function getCampaignSummary(): array
     {
-        return $this->getRemoteData($this->getRemoteURL('Referrers.getCampaigns'));
+        return $this->getRemoteData($this->reportURL('campaigns'));
     }
 
     public function getMostVisistedPages(): array
     {
-        return $this->getRemoteData($this->getRemoteURL('Actions.getPageUrls', null, 'today', '&flat=1'));
+        return $this->getRemoteData($this->reportURL('pages'));
     }
 
     public function getCountriesSummary(): array

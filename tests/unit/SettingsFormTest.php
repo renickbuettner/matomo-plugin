@@ -99,7 +99,7 @@ class SettingsFormTest extends MatomoTestCase
     {
         $pages = [['label' => 'a', 'nb_hits' => 5, 'nb_visits' => 4, 'url' => 'https://site.example.invalid/a']];
         $month = array_key_last(array_flip(PageNumbers::monthsBetween(...array_map(static fn ($day) => $day->toDateString(), PageNumbers::ranges()['months']))));
-        Http::fake(['*' => Http::sequence()->push($pages)->push($pages)->push($pages)->push([$month => $pages])]);
+        Http::fake(['*' => self::matomo([$pages, $pages, $pages, [$month => $pages]])]);
         $this->login(['renick.matomo.permissions.manage_settings']);
         $widget = $this->form()->getFormWidget('_page_numbers');
 
@@ -109,6 +109,6 @@ class SettingsFormTest extends MatomoTestCase
         $this->assertStringContainsString('single months', $html);
 
         $widget->onFetchPageNumbers();
-        Http::assertSentCount(4);
+        Http::assertSentCount(15);
     }
 }

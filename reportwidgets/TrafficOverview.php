@@ -5,6 +5,7 @@ use Backend\Classes\ReportWidgetBase;
 use Carbon\Carbon;
 use Throwable;
 use Renick\Matomo\Classes\Compat\WidgetTitle;
+use Renick\Matomo\Classes\ReportPrefetch;
 use Renick\Matomo\Models\Settings;
 
 class TrafficOverview extends ReportWidgetBase
@@ -15,6 +16,11 @@ class TrafficOverview extends ReportWidgetBase
      * @var string A unique alias to identify this widget.
      */
     protected $defaultAlias = 'matomo_traffic_overview';
+
+    public function init()
+    {
+        ReportPrefetch::expect('visits');
+    }
 
     public function render()
     {
@@ -40,6 +46,7 @@ class TrafficOverview extends ReportWidgetBase
     {
         $reports = Settings::instance()
             ->getReports();
+        ReportPrefetch::run($reports);
 
         $visits = $reports->getVisitsSummary();
         $dataset = collect($visits ?? [])->map(function($value, $key) {

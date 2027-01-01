@@ -174,6 +174,31 @@ class WidgetsTest extends MatomoTestCase
         $this->assertArrayHasKey('error', $widget->vars, 'the error key "result" is not a date');
     }
 
+    public function testWidgetsOfOnePageAskTogether(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $widgets = array_map(fn (array $widget) => $this->widget($widget[0], ['title' => 'x']), $this->widgetClasses());
+
+        $first = reset($widgets);
+        $first->render();
+        Http::assertSentCount(4);
+
+        array_map(static fn ($widget) => $widget->render(), $widgets);
+        Http::assertSentCount(4);
+    }
+
+    public function testAFailureOfReportsAskedTogetherShowsInEachWidget(): void
+    {
+        Http::fake(['*' => Http::response(['result' => 'error', 'message' => 'Token invalid'])]);
+        $widgets = array_map(fn (array $widget) => $this->widget($widget[0], ['title' => 'x']), $this->widgetClasses());
+
+        foreach ($widgets as $widget) {
+            $widget->render();
+            $this->assertSame(trans('renick.matomo::lang.report_widgets.load_error'), $widget->vars['error'] ?? null);
+        }
+        Http::assertSentCount(4);
+    }
+
     public function testTitleIsEscaped(): void
     {
         Http::fake(['*' => Http::response([])]);

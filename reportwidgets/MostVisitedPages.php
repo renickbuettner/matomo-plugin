@@ -3,6 +3,7 @@
 use Backend\Classes\ReportWidgetBase;
 use Throwable;
 use Renick\Matomo\Classes\Compat\WidgetTitle;
+use Renick\Matomo\Classes\ReportPrefetch;
 use Renick\Matomo\Models\Settings;
 
 class MostVisitedPages extends ReportWidgetBase
@@ -13,6 +14,11 @@ class MostVisitedPages extends ReportWidgetBase
      * @var string A unique alias to identify this widget.
      */
     protected $defaultAlias = 'matomo_pages_overview';
+
+    public function init()
+    {
+        ReportPrefetch::expect('pages');
+    }
 
     public function render()
     {
@@ -38,6 +44,7 @@ class MostVisitedPages extends ReportWidgetBase
     {
         $reports = Settings::instance()
             ->getReports();
+        ReportPrefetch::run($reports);
 
         $this->vars['pages'] = $reports->getMostVisistedPages();
         $this->vars['period'] = $reports->getPeriod(true);

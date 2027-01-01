@@ -133,8 +133,9 @@ echo Visits::render($visits);                                // the same box as 
 
 ### Where the numbers come from
 
-One run a night (04:50, with the scheduler of OctoberCMS) asks Matomo for all pages, with one request for each period (all months are one of them), and
-stores the sums in the database. Forms and lists only read there, so Matomo is never asked while a page is built. The
+One run a night (04:50, with the scheduler of OctoberCMS) asks Matomo for all pages, with one request for each period and one for each of the twelve
+months, and stores the sums in the database. The months are asked one after the other and wait in temporary files, so even a
+large website needs little memory (in our test with short addresses 50,000 pages fitted into 128 MB). Forms and lists only read there, so Matomo is never asked while a page is built. The
 settings page of the plugin shows the state and has a button to fetch at once; so does the console:
 
 ```bash
@@ -155,7 +156,8 @@ php artisan renick:matomo:fetch-pages
 
 ## Dashboard
 
-The four report widgets work on every supported version. Without a complete configuration they say that Matomo is not set up. OctoberCMS 4.4 also gets:
+The four report widgets work on every supported version. Without a complete configuration they say that Matomo is not set up. On October 3 the widgets
+of a dashboard ask Matomo together, not one after the other. OctoberCMS 4.4 also gets:
 
 - the data source *Matomo* (`Renick\Matomo\Classes\Dashboard\MatomoDataSource`) for charts, tables and indicators, with
   the range of dates of the dashboard. Dimensions: `date`, `page`, `referrer_type`, `campaign`, `device`, `browser`,
@@ -177,12 +179,18 @@ record end yesterday. Rows with nothing but zeros are left out.
 Fields and columns are left out for everybody else. This only concerns the field, the column and the widgets of this plugin: another plugin that
 reads its settings and fetches numbers of its own, such as Renick.Blog, decides itself who sees them.
 
+## Server-side tracking
+
+The middleware builds the request while the page is built, so the visitor cookies are set, and sends it through
+`matomo-php-tracker` once the response is gone. With PHP-FPM the visitor does not wait for Matomo; with other setups the
+connection may stay open until it has answered. It waits 1 second for a connection and 2 for an answer.
+
 ## Token
 
 The settings page never shows the stored token. An empty field keeps it, the checkbox below deletes it. If the address changes to another
 server, the token has to be entered again: otherwise whoever may change the settings could have it sent to a server of his own. Requests
 for reports send the token in the body only, follow no redirects and have timeouts. Their log entries name the report and the kind of
-failure, never the token or the answer. Server-side tracking goes through `matomo-php-tracker` with its own defaults. A token of a user who
+failure, never the token or the answer. A token of a user who
 may only view the website is enough for reports; server-side tracking needs one with write access.
 
 Feel free to ask, raise ideas, mind bugs or contribute on the Github repository. Please create a new issue or pull

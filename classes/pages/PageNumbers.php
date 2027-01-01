@@ -25,6 +25,8 @@ final class PageNumbers
     private const MONTH_PATTERN = '____-__';
 
     private const PATH_LENGTH = 2000;
+    /** A multiple of the rows of one insert. */
+    private const BLOCK = 600;
     private const LOCK = 'renick_matomo_fetching_pages';
     private const LOCK_SECONDS = 900;
 
@@ -60,7 +62,7 @@ final class PageNumbers
     /**
      * Replaces the numbers. Those of a period stay as they are if Matomo fails or has no page for it.
      *
-     * @param int $seconds patience for each period
+     * @param int $seconds patience for each request, and on average for each period: the months share what the others left
      * @return array<string, int|MatomoException> number of pages or the failure, for each period that was asked for
      * @throws MatomoException if nothing was asked at all
      */
@@ -75,8 +77,10 @@ final class PageNumbers
 
         $report = [];
         try {
-            foreach (self::ranges() as $period => $range) {
-                $report[$period] = $this->refreshPeriod($client, $period, $range, $seconds);
+            $ranges = self::ranges();
+            $deadline = microtime(true) + count($ranges) * $seconds;
+            foreach ($ranges as $period => $range) {
+                $report[$period] = $this->refreshPeriod($client, $period, $range, $seconds, $deadline);
 
                 if ($report[$period] instanceof MatomoException && $report[$period]->reason() === 'no_answer') {
                     break;
@@ -119,7 +123,8 @@ final class PageNumbers
         if ($fetches && $hashes) {
             $rows = PageNumber::whereIn('path_hash', array_values(array_unique($hashes)))
                 ->when(!$withMonths, static fn ($query) => $query->where('period', 'not like', self::MONTH_PATTERN))
-                ->get()->groupBy('path_hash')->all();
+                // Plain rows: models take several times as long for a list with many records
+                ->toBase()->get(['id', 'period', 'host', 'path_hash', 'views', 'visits'])->groupBy('path_hash')->all();
         }
 
         $own = OwnHosts::all();
@@ -173,24 +178,18 @@ final class PageNumbers
      * @param array{Carbon, Carbon} $range
      * @return int|MatomoException
      */
-    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds)
+    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds, float $deadline)
     {
         [$from, $to] = [$range[0]->toDateString(), $range[1]->toDateString()];
         $now = Carbon::now();
 
         try {
-            // No filter for the own addresses: older versions of Matomo apply it before they unfold the folders, and lose most pages
-            $answer = $client->post($client->address('Actions.getPageUrls', [
-                'period' => $period === self::MONTHS ? 'month' : 'range',
-                'date' => "$from,$to",
-                'flat' => 1,
-                'filter_limit' => -1,
-                'showColumns' => 'nb_hits,nb_visits',
-            ]), $seconds);
-            $numbers = $period === self::MONTHS ? $this->sumsOfMonths($answer, self::monthsBetween($from, $to)) : [$period => $this->sums($answer)];
-
-            // Pages, not rows: most of them are listed in several months
-            $pages = count(array_merge([], ...array_values($numbers)));
+            if ($period === self::MONTHS) {
+                [$numbers, $pages] = $this->askMonths($client, $from, $to, $seconds, $deadline);
+            } else {
+                $numbers = [$period => $this->sums($this->ask($client, 'range', "$from,$to", $seconds))];
+                $pages = count($numbers[$period]);
+            }
             if (!$pages) {
                 throw MatomoException::because('no_pages');
             }
@@ -210,13 +209,100 @@ final class PageNumbers
         return $pages;
     }
 
+    /** @throws MatomoException */
+    private function ask(MatomoClient $client, string $period, string $date, int $seconds): array
+    {
+        // No filter for the own addresses: older versions of Matomo apply it before they unfold the folders, and lose most pages
+        return $client->post($client->address('Actions.getPageUrls', [
+            'period' => $period,
+            'date' => $date,
+            'flat' => 1,
+            'filter_limit' => -1,
+            'showColumns' => 'nb_hits,nb_visits',
+        ]), $seconds);
+    }
+
+    /**
+     * One month after the other, because the answer for all of them at once does not fit into the memory of a large website.
+     * What is summed up waits in a temporary file, so nothing changes if a later month fails.
+     *
+     * @param int $seconds patience for each month
+     * @param float $deadline time by which all of them have to be there
+     * @return array{iterable<string, array>, int} pages of each month, and how many different pages there are
+     * @throws MatomoException
+     */
+    private function askMonths(MatomoClient $client, string $from, string $to, int $seconds, float $deadline): array
+    {
+        $files = [];
+        // Pages, not rows: most of them are listed in several months
+        $seen = [];
+
+        foreach (self::monthsBetween($from, $to) as $month) {
+            $left = min($seconds, (int) ceil($deadline - microtime(true)));
+            if ($left < 1) {
+                throw MatomoException::because('no_answer');
+            }
+            $end = min(Carbon::parse("$month-01")->endOfMonth()->toDateString(), $to);
+
+            foreach ($this->sumsOfMonths($this->ask($client, 'month', "$month-01,$end", $left), [$month]) as $key => $sums) {
+                $seen += array_fill_keys(array_keys($sums), true);
+                $files[$key] = $this->keep($sums);
+            }
+            // Before the next month is asked for, there is not room for both
+            unset($sums);
+        }
+
+        return [self::kept($files), count($seen)];
+    }
+
+    /**
+     * A file on disk, because "php://temp" holds up to 2 MB of each month in memory. It is gone once it is closed. One block of
+     * pages per line, so neither writing nor reading takes a string as large as the whole month.
+     *
+     * @return resource
+     * @throws MatomoException
+     */
+    private function keep(array $pages)
+    {
+        $file = tmpfile();
+        for ($start = 0; $file && $start < count($pages); $start += self::BLOCK) {
+            // Without line breaks of its own, whatever an address contains
+            $line = base64_encode(serialize(array_slice($pages, $start, self::BLOCK, true))) . "\n";
+            if (fwrite($file, $line) !== strlen($line)) {
+                $file = false;
+            }
+        }
+        if (!$file) {
+            Log::error('[Renick.Matomo] No temporary file for the numbers of the months');
+
+            throw MatomoException::because('not_stored');
+        }
+
+        return $file;
+    }
+
+    /**
+     * @param array<string, resource> $files of keep()
+     * @return iterable<string, array> the blocks, each under its month
+     */
+    private static function kept(array $files): iterable
+    {
+        foreach ($files as $month => $file) {
+            rewind($file);
+            while (($line = fgets($file)) !== false) {
+                yield $month => unserialize(base64_decode($line), ['allowed_classes' => false]);
+            }
+            fclose($file);
+        }
+    }
+
     /**
      * All or nothing.
      *
-     * @param array<string, array> $numbers pages of each period, for the months one entry for each
+     * @param iterable<string, array> $numbers pages of each period, those of a month in several blocks
      * @throws MatomoException
      */
-    private function store(string $period, array $numbers, array $state): void
+    private function store(string $period, iterable $numbers, array $state): void
     {
         try {
             Db::transaction(static function () use ($period, $numbers, $state) {

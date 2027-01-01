@@ -3,6 +3,7 @@
 use Backend\Classes\ReportWidgetBase;
 use Throwable;
 use Renick\Matomo\Classes\Compat\WidgetTitle;
+use Renick\Matomo\Classes\ReportPrefetch;
 use Renick\Matomo\Models\Settings;
 
 class CampaignOverview extends ReportWidgetBase
@@ -13,6 +14,11 @@ class CampaignOverview extends ReportWidgetBase
      * @var string A unique alias to identify this widget.
      */
     protected $defaultAlias = 'matomo_campaign_overview';
+
+    public function init()
+    {
+        ReportPrefetch::expect('campaigns');
+    }
 
     public function render()
     {
@@ -38,6 +44,7 @@ class CampaignOverview extends ReportWidgetBase
     {
         $reports = Settings::instance()
             ->getReports();
+        ReportPrefetch::run($reports);
 
         $this->vars['campaign'] = $reports->getCampaignSummary();
         $this->vars['period'] = $reports->getPeriod(true);

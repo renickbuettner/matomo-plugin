@@ -23,12 +23,12 @@ class RecordVisitsTest extends MatomoTestCase
         Cache::flush();
         \Url::forceRootUrl('https://site.example.invalid');
         SettingsHelper::persist(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 7, 'auth_token' => 'dummy-token']);
-        Http::fake(['*' => Http::sequence()
-            ->push([['label' => 'a', 'nb_hits' => 1234, 'nb_visits' => 900, 'url' => 'https://site.example.invalid/news/first']])
-            ->push([['label' => 'a', 'nb_hits' => 617, 'nb_visits' => 500, 'url' => 'https://site.example.invalid/news/first']])
-            ->push([['label' => 'a', 'nb_hits' => 7000, 'nb_visits' => 6000, 'url' => 'https://site.example.invalid/news/first']])
-            ->push([Carbon::now()->subDay()->format('Y-m') => [['label' => 'a', 'nb_hits' => 1300, 'nb_visits' => 950, 'url' => 'https://site.example.invalid/news/first']]]),
-        ]);
+        Http::fake(['*' => self::matomo([
+            [['label' => 'a', 'nb_hits' => 1234, 'nb_visits' => 900, 'url' => 'https://site.example.invalid/news/first']],
+            [['label' => 'a', 'nb_hits' => 617, 'nb_visits' => 500, 'url' => 'https://site.example.invalid/news/first']],
+            [['label' => 'a', 'nb_hits' => 7000, 'nb_visits' => 6000, 'url' => 'https://site.example.invalid/news/first']],
+            [Carbon::now()->subDay()->format('Y-m') => [['label' => 'a', 'nb_hits' => 1300, 'nb_visits' => 950, 'url' => 'https://site.example.invalid/news/first']]],
+        ])]);
         (new PageNumbers())->refresh(MatomoClient::fromSettings(), 5);
         // From here on nothing may ask Matomo
         Http::swap(new \Illuminate\Http\Client\Factory());

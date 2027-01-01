@@ -35,15 +35,11 @@ class PageNumbersTest extends MatomoTestCase
         return ['label' => $url, 'nb_hits' => $views, 'nb_visits' => $visits, 'url' => $url];
     }
 
-    /** @param array $answers one for each period, no months unless there is a fourth one */
+    /** @param array $answers one for each range, and as fourth what Matomo has for the months */
     private function refresh(array ...$answers): array
     {
-        $sequence = Http::sequence();
-        foreach ($answers + [3 => []] as $answer) {
-            $sequence->push($answer);
-        }
         Http::swap(new \Illuminate\Http\Client\Factory());
-        Http::fake(['*' => $sequence]);
+        Http::fake(['*' => self::matomo($answers)]);
 
         return (new PageNumbers())->refresh(MatomoClient::fromSettings(), 5);
     }
@@ -96,23 +92,37 @@ class PageNumbersTest extends MatomoTestCase
         $this->assertSame('2026-07-09', $lastDay());
     }
 
-    public function testOneRequestForEachPeriod(): void
+    public function testOneRequestForEachRangeAndMonth(): void
     {
         $page = [self::page('https://site.example.invalid/a', 5, 4)];
         $this->assertSame(['last30' => 1, 'before30' => 1, 'last12m' => 1, 'months' => 1], $this->refresh($page, $page, $page, ['2026-02' => $page, '2026-03' => $page]));
 
-        Http::assertSentCount(4);
-        Http::assertSent(static function (Request $request) {
-            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+        Http::assertSentCount(15);
+        $months = Http::recorded()->map(static function (array $pair) {
+            parse_str(parse_url($pair[0]->url(), PHP_URL_QUERY), $query);
 
-            return $query['period'] === 'month' && $query['date'] === '2025-04-01,2026-03-30' && $query['flat'] === '1' && $query['filter_limit'] === '-1';
-        });
+            return $query['period'] === 'month' && $query['flat'] === '1' && $query['filter_limit'] === '-1' ? $query['date'] : null;
+        })->filter()->values();
+        $this->assertSame(['2025-04-01,2025-04-30', '2026-02-01,2026-02-28', '2026-03-01,2026-03-30', 12], [$months[0], $months[10], $months[11], $months->count()]);
         Http::assertSent(static function (Request $request) {
             parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
 
             return $query['method'] === 'Actions.getPageUrls' && $query['period'] === 'range' && $query['date'] === '2026-03-01,2026-03-30'
                 && $query['flat'] === '1' && $query['filter_limit'] === '-1' && $query['idSite'] === '7';
         });
+    }
+
+    public function testTheMonthsStopWhenTheTimeIsUp(): void
+    {
+        $page = [self::page('https://site.example.invalid/a', 5, 4)];
+        Http::fake(['*' => self::matomo([$page, $page, $page, ['2026-03' => $page]])]);
+
+        // No patience at all: the ranges are fakes and answer anyway, for the months nothing is left
+        $report = (new PageNumbers())->refresh(MatomoClient::fromSettings(), 0);
+
+        $this->assertSame(1, $report['last30']);
+        $this->assertSame('no_answer', $report['months']->reason());
+        Http::assertSentCount(3);
     }
 
     public function testSpellingsOfAPageAreAddedUp(): void
@@ -457,7 +467,7 @@ class PageNumbersTest extends MatomoTestCase
     public function testCommandReportsEachPeriod(): void
     {
         $a = [self::page('https://site.example.invalid/a', 5, 4)];
-        Http::fake(['*' => Http::sequence()->push($a)->push([])->push($a)->push(['2026-03' => $a])]);
+        Http::fake(['*' => self::matomo([$a, [], $a, ['2026-03' => $a]])]);
         $this->assertSame(0, \Artisan::call('renick:matomo:fetch-pages'), 'no earlier pages is no failure');
         $this->assertStringContainsString('1 pages stored', \Artisan::output());
 

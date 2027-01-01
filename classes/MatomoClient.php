@@ -2,6 +2,9 @@
 
 use Cache;
 use Http;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Log;
 use Renick\Matomo\Models\Settings;
 use Throwable;
@@ -92,19 +95,50 @@ class MatomoClient
         try {
             $answer = $this->post($address);
         } catch (MatomoException $exception) {
-            // Nobody there concerns every report, a slow answer only this one
-            $isUnreachable = $exception->reason() === 'no_answer' && microtime(true) - $started < self::CONNECT_SECONDS + 1;
-            Cache::put(
-                $isUnreachable ? $this->cacheKey('unreachable') : $key . '_failed',
-                [$exception->reason(), $exception->replace()],
-                self::FAILED_SECONDS
-            );
+            $this->rememberFailure($key, $exception, microtime(true) - $started);
             throw $exception;
         }
 
         Cache::put($key, $answer, $lifetime);
 
         return $answer;
+    }
+
+    /**
+     * Fills the cache of remember() for all addresses that have nothing in it, with requests that run side by side. Failures
+     * are only remembered, remember() throws them.
+     *
+     * @param string[] $addresses
+     */
+    public function rememberTogether(array $addresses, int $lifetime): void
+    {
+        if (!$this->isComplete() || Cache::has($this->cacheKey('unreachable'))) {
+            return;
+        }
+
+        $missing = array_values(array_filter($addresses, fn (string $address) => !Cache::has($this->cacheKey($address))
+            && !Cache::has($this->cacheKey($address) . '_failed')));
+        // A single one is asked for where it is needed
+        if (count($missing) < 2) {
+            return;
+        }
+
+        $started = microtime(true);
+        $responses = Http::pool(fn (Pool $pool) => array_map(
+            fn (string $address) => $this->prepare($pool->asForm(), self::SECONDS)->post($address, ['token_auth' => $this->token]),
+            $missing
+        ));
+        $duration = microtime(true) - $started;
+
+        foreach ($missing as $index => $address) {
+            $key = $this->cacheKey($address);
+            try {
+                Cache::put($key, $this->read($responses[$index] ?? null), $lifetime);
+            } catch (MatomoException $exception) {
+                $this->log($address, $exception);
+                $this->rememberFailure($key, $exception, $duration);
+            }
+        }
     }
 
     /** @throws MatomoException */
@@ -117,8 +151,7 @@ class MatomoClient
         try {
             return $this->send($address, $seconds);
         } catch (MatomoException $exception) {
-            parse_str((string) parse_url($address, PHP_URL_QUERY), $query);
-            Log::warning('[Renick.Matomo] ' . ($query['method'] ?? '') . ': ' . $exception->getMessage());
+            $this->log($address, $exception);
             throw $exception;
         }
     }
@@ -126,14 +159,31 @@ class MatomoClient
     private function send(string $address, int $seconds): array
     {
         try {
-            $response = Http::asForm()
-                ->connectTimeout(self::CONNECT_SECONDS)
-                ->timeout($seconds)
-                // Otherwise the token could follow to another server
-                ->withoutRedirecting()
-                // In the body, because addresses end up in the logs of the server
-                ->post($address, ['token_auth' => $this->token]);
+            // In the body, because addresses end up in the logs of the server
+            $response = $this->prepare(Http::asForm(), $seconds)->post($address, ['token_auth' => $this->token]);
         } catch (Throwable $exception) {
+            throw MatomoException::because('no_answer');
+        }
+
+        return $this->read($response);
+    }
+
+    private function prepare(PendingRequest $request, int $seconds): PendingRequest
+    {
+        return $request
+            ->connectTimeout(self::CONNECT_SECONDS)
+            ->timeout($seconds)
+            // Otherwise the token could follow to another server
+            ->withoutRedirecting();
+    }
+
+    /**
+     * @param mixed $response a response, or whatever stands for none in a pool
+     * @throws MatomoException
+     */
+    private function read($response): array
+    {
+        if (!$response instanceof Response) {
             throw MatomoException::because('no_answer');
         }
 
@@ -151,6 +201,23 @@ class MatomoClient
         }
 
         return $answer;
+    }
+
+    private function log(string $address, MatomoException $exception): void
+    {
+        parse_str((string) parse_url($address, PHP_URL_QUERY), $query);
+        Log::warning('[Renick.Matomo] ' . ($query['method'] ?? '') . ': ' . $exception->getMessage());
+    }
+
+    private function rememberFailure(string $key, MatomoException $exception, float $seconds): void
+    {
+        // Nobody there concerns every report, a slow answer only this one
+        $isUnreachable = $exception->reason() === 'no_answer' && $seconds < self::CONNECT_SECONDS + 1;
+        Cache::put(
+            $isUnreachable ? $this->cacheKey('unreachable') : $key . '_failed',
+            [$exception->reason(), $exception->replace()],
+            self::FAILED_SECONDS
+        );
     }
 
     /** The token is part of it, so a corrected one works at once. */

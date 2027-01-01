@@ -2,6 +2,7 @@
 
 use MatomoTracker;
 use Renick\Matomo\Classes\MatomoBridge;
+use Renick\Matomo\Classes\PageViewTracker;
 
 class BridgeTest extends MatomoTestCase
 {
@@ -41,7 +42,10 @@ class BridgeTest extends MatomoTestCase
 
         $this->assertInstanceOf(MatomoTracker::class, $tracker);
         $this->assertSame(7, $this->getProtectedProperty($tracker, 'idSite'));
-        $this->assertSame('https://matomo.example.invalid/', $this->getProtectedProperty($tracker, 'apiUrl'));
+        // private in the tracker, so a subclass does not see it
+        $apiUrl = new \ReflectionProperty(MatomoTracker::class, 'apiUrl');
+        $apiUrl->setAccessible(true);
+        $this->assertSame('https://matomo.example.invalid/', $apiUrl->getValue($tracker));
         $this->assertSame('dummy-token', $this->getProtectedProperty($tracker, 'token_auth'));
         $this->assertFalse($this->getProtectedProperty($tracker, 'sendImageResponse'), 'image response is disabled');
 
@@ -148,5 +152,42 @@ class BridgeTest extends MatomoTestCase
         $tracker->expects($this->once())->method('setUserId')->with('tester@example.invalid');
 
         $this->bridgeWith($tracker)->useTracking();
+    }
+
+    public function testTrackingGivesUpQuickly(): void
+    {
+        $tracker = $this->getProtectedProperty(new MatomoBridge('https://matomo.example.invalid/', 'dummy-token', 7), 'tracker');
+
+        $this->assertSame([1, 2], [$tracker->getRequestConnectTimeout(), $tracker->getRequestTimeout()]);
+    }
+
+    public function testSendingCanWaitUntilTheResponseIsGone(): void
+    {
+        $tracker = $this->createMock(PageViewTracker::class);
+        $tracker->expects($this->once())->method('prepare')->with('My title')->willReturn('https://matomo.example.invalid/matomo.php?x=1');
+        $tracker->expects($this->never())->method('doTrackPageView');
+        $sent = [];
+        $tracker->method('deliver')->willReturnCallback(static function (string $address) use (&$sent) {
+            $sent[] = $address;
+        });
+        $bridge = $this->bridgeWith($tracker);
+        $bridge->sendAfterResponse();
+
+        $bridge->useTracking('My title');
+        $this->assertSame([], $sent, 'nothing is sent while the visitor waits');
+
+        $this->app->terminate();
+        $this->assertSame(['https://matomo.example.invalid/matomo.php?x=1'], $sent);
+    }
+
+    /** The same request as the tracker sends in one step. */
+    public function testThePreparedAddressIsAPageView(): void
+    {
+        $tracker = new PageViewTracker(7, 'https://matomo.example.invalid/');
+        $tracker->disableCookieSupport();
+
+        parse_str(parse_url($tracker->prepare('My title'), PHP_URL_QUERY), $query);
+
+        $this->assertSame(['7', '1', 'My title', 6], [$query['idsite'], $query['rec'], $query['action_name'], strlen($query['pv_id'])]);
     }
 }

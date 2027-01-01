@@ -28,4 +28,6 @@
   - 'Fixed: the components print no script without an address'
   - 'Changed: the settings form never shows the stored token, and asks for it again if the address leads to another server'
   - 'Fixed: October 4 logged an error for every placed widget once the settings were incomplete, the widgets now say so'
+  - 'Faster: server-side tracking is sent after the response, and gives up after 2 seconds'
+  - 'Faster: the nightly fetch needs a fraction of the memory, lists read the page numbers faster, and the widgets of October 3 ask Matomo together'
   - create_page_numbers.php
