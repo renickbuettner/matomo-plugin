@@ -20,6 +20,12 @@ class Format
         return Carbon::parse($day)->locale(app()->getLocale())->isoFormat('LL');
     }
 
+    /** @param string $month as Y-m */
+    public static function month(string $month): string
+    {
+        return Carbon::parse("$month-01")->locale(app()->getLocale())->isoFormat('MMMM YYYY');
+    }
+
     /** @param Carbon|string $time as stored in the database */
     public static function time($time, string $format = 'LLL'): string
     {

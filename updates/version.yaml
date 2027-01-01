@@ -30,4 +30,5 @@
   - 'Fixed: October 4 logged an error for every placed widget once the settings were incomplete, the widgets now say so'
   - 'Faster: server-side tracking is sent after the response, and gives up after 2 seconds'
   - 'Faster: the nightly fetch needs a fraction of the memory, lists read the page numbers faster, and the widgets of October 3 ask Matomo together'
+  - 'Added: the button to fetch the page numbers shows the progress and can be cancelled'
   - create_page_numbers.php

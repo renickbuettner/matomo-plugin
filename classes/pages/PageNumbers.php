@@ -15,6 +15,8 @@ use Renick\Matomo\Models\PageNumber;
  */
 final class PageNumbers
 {
+    use FetchesInSteps;
+
     public const LAST_30 = 'last30';
     public const BEFORE_30 = 'before30';
     public const LAST_YEAR = 'last12m';
@@ -29,6 +31,9 @@ final class PageNumbers
     private const BLOCK = 600;
     private const LOCK = 'renick_matomo_fetching_pages';
     private const LOCK_SECONDS = 900;
+    /** A run in steps frees the lock sooner, because its browser may be gone. */
+    private const STEP_LOCK_SECONDS = 120;
+    private const STEP_STORE = 'store';
 
     /**
      * First and last day of each period, whole days only. All of them start from the same yesterday, so none overlaps the other.
@@ -175,13 +180,12 @@ final class PageNumbers
     }
 
     /**
-     * @param array{Carbon, Carbon} $range
+     * @param array{Carbon|string, Carbon|string} $range
      * @return int|MatomoException
      */
-    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds, float $deadline)
+    private function refreshPeriod(MatomoClient $client, string $period, array $range, int $seconds, float $deadline = 0)
     {
-        [$from, $to] = [$range[0]->toDateString(), $range[1]->toDateString()];
-        $now = Carbon::now();
+        [$from, $to] = array_map(static fn ($day) => is_string($day) ? $day : $day->toDateString(), $range);
 
         try {
             if ($period === self::MONTHS) {
@@ -190,23 +194,39 @@ final class PageNumbers
                 $numbers = [$period => $this->sums($this->ask($client, 'range', "$from,$to", $seconds))];
                 $pages = count($numbers[$period]);
             }
-            if (!$pages) {
-                throw MatomoException::because('no_pages');
-            }
-            $this->store($period, $numbers, [
-                'source' => $client->source(), 'date_from' => $from, 'date_to' => $to,
-                'pages' => $pages, 'fetched_at' => $now, 'tried_at' => $now, 'error' => null,
-            ]);
+
+            return $this->storeIfAny($client, $period, $numbers, $pages, $from, $to);
         } catch (MatomoException $exception) {
-            $fetch = PageFetch::firstOrNew(['period' => $period]);
-            $fetch->tried_at = $now;
-            $fetch->error = implode(':', [$exception->reason()] + $exception->replace());
-            $fetch->save();
+            $this->noteFailure($period, $exception);
 
             return $exception;
         }
+    }
+
+    /**
+     * @param iterable<string, array> $numbers as for store()
+     * @throws MatomoException
+     */
+    private function storeIfAny(MatomoClient $client, string $period, iterable $numbers, int $pages, string $from, string $to): int
+    {
+        if (!$pages) {
+            throw MatomoException::because('no_pages');
+        }
+        $now = Carbon::now();
+        $this->store($period, $numbers, [
+            'source' => $client->source(), 'date_from' => $from, 'date_to' => $to,
+            'pages' => $pages, 'fetched_at' => $now, 'tried_at' => $now, 'error' => null,
+        ]);
 
         return $pages;
+    }
+
+    private function noteFailure(string $period, MatomoException $exception): void
+    {
+        $fetch = PageFetch::firstOrNew(['period' => $period]);
+        $fetch->tried_at = Carbon::now();
+        $fetch->error = implode(':', [$exception->reason()] + $exception->replace());
+        $fetch->save();
     }
 
     /** @throws MatomoException */
@@ -242,11 +262,9 @@ final class PageNumbers
             if ($left < 1) {
                 throw MatomoException::because('no_answer');
             }
-            $end = min(Carbon::parse("$month-01")->endOfMonth()->toDateString(), $to);
-
-            foreach ($this->sumsOfMonths($this->ask($client, 'month', "$month-01,$end", $left), [$month]) as $key => $sums) {
+            foreach ($this->askMonth($client, $month, $to, $left) as $key => $sums) {
                 $seen += array_fill_keys(array_keys($sums), true);
-                $files[$key] = $this->keep($sums);
+                $files[$key] = $this->keep($sums, tmpfile() ?: null);
             }
             // Before the next month is asked for, there is not room for both
             unset($sums);
@@ -256,15 +274,26 @@ final class PageNumbers
     }
 
     /**
+     * @return array<string, array> the pages of this month, nothing if Matomo has no entry for it
+     * @throws MatomoException
+     */
+    private function askMonth(MatomoClient $client, string $month, string $to, int $seconds): array
+    {
+        $end = min(Carbon::parse("$month-01")->endOfMonth()->toDateString(), $to);
+
+        return $this->sumsOfMonths($this->ask($client, 'month', "$month-01,$end", $seconds), [$month]);
+    }
+
+    /**
      * A file on disk, because "php://temp" holds up to 2 MB of each month in memory. It is gone once it is closed. One block of
      * pages per line, so neither writing nor reading takes a string as large as the whole month.
      *
+     * @param resource|null $file
      * @return resource
      * @throws MatomoException
      */
-    private function keep(array $pages)
+    private function keep(array $pages, $file)
     {
-        $file = tmpfile();
         for ($start = 0; $file && $start < count($pages); $start += self::BLOCK) {
             // Without line breaks of its own, whatever an address contains
             $line = base64_encode(serialize(array_slice($pages, $start, self::BLOCK, true))) . "\n";
@@ -292,7 +321,6 @@ final class PageNumbers
             while (($line = fgets($file)) !== false) {
                 yield $month => unserialize(base64_decode($line), ['allowed_classes' => false]);
             }
-            fclose($file);
         }
     }
 

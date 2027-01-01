@@ -136,7 +136,9 @@ echo Visits::render($visits);                                // the same box as 
 One run a night (04:50, with the scheduler of OctoberCMS) asks Matomo for all pages, with one request for each period and one for each of the twelve
 months, and stores the sums in the database. The months are asked one after the other and wait in temporary files, so even a
 large website needs little memory (in our test with short addresses 50,000 pages fitted into 128 MB). Forms and lists only read there, so Matomo is never asked while a page is built. The
-settings page of the plugin shows the state and has a button to fetch at once; so does the console:
+settings page of the plugin shows the state and has a button to fetch at once. It asks step by step and shows the progress
+in a dialog, where it can be cancelled: periods fetched so far stay, the months only change if all of them came. So does the
+console, in one go:
 
 ```bash
 php artisan renick:matomo:fetch-pages

@@ -85,30 +85,93 @@ class SettingsFormTest extends MatomoTestCase
     {
         Http::fake();
         $this->login(['renick.matomo.permissions.report_widgets']);
+        $widget = $this->form()->getFormWidget('_page_numbers');
 
-        try {
-            $this->form()->getFormWidget('_page_numbers')->onFetchPageNumbers();
-            $this->fail('no exception');
-        } catch (\Throwable $exception) {
-            $this->assertStringContainsString('Forbidden', get_class($exception));
+        foreach (['onStartFetch', 'onFetchStep', 'onCancelFetch'] as $handler) {
+            try {
+                $widget->$handler();
+                $this->fail("no exception: $handler");
+            } catch (\Throwable $exception) {
+                $this->assertStringContainsString('Forbidden', get_class($exception), $handler);
+            }
         }
         Http::assertNothingSent();
     }
 
-    public function testFetchNowIsLimited(): void
+    public function testFetchNowRunsInSteps(): void
     {
+        $widget = $this->startableWidget();
+
+        $answer = $widget->onStartFetch()['matomoFetch'];
+        $this->assertSame([16, 'last30', 'last 30 days'], [$answer['total'], $answer['next'], $answer['label']]);
+        Http::assertNothingSent();
+
+        $run = $answer['id'];
+        for ($done = 1; $answer['next'] !== null; $done++) {
+            $this->postData(['run' => $run]);
+            $result = $widget->onFetchStep();
+            $answer = $result['matomoFetch'];
+            $this->assertSame($done, $answer['done']);
+        }
+
+        $this->assertSame(16, $done - 1);
+        Http::assertSentCount(15);
+        $this->assertSame(4, PageNumber::count());
+        $this->assertStringContainsString('single months', implode('', array_filter($result, 'is_string')));
+        $this->assertFalse(\Cache::has('renick_matomo_fetching_pages'), 'the next run may start');
+        $this->assertDirectoryDoesNotExist(storage_path('temp/renick-matomo-fetch'));
+
+        // Not again at once
+        $this->assertSame(['next' => null], $widget->onStartFetch()['matomoFetch']);
+    }
+
+    public function testACancelledFetchKeepsTheRangesAndNoMonths(): void
+    {
+        $widget = $this->startableWidget();
+        $run = $widget->onStartFetch()['matomoFetch']['id'];
+        $this->postData(['run' => $run]);
+        for ($step = 0; $step < 5; $step++) {
+            $widget->onFetchStep();
+        }
+
+        $this->postData(['run' => 'another']);
+        $widget->onCancelFetch();
+        $this->assertTrue(\Cache::has('renick_matomo_fetching_pages'), 'only its own run');
+
+        $this->postData(['run' => $run]);
+        $widget->onCancelFetch();
+
+        $this->assertSame(['before30', 'last12m', 'last30'], PageNumber::orderBy('period')->pluck('period')->all());
+        $this->assertDirectoryDoesNotExist(storage_path('temp/renick-matomo-fetch'));
+        Http::assertSentCount(5);
+        // Who stopped may start again
+        $this->assertNotNull($widget->onStartFetch()['matomoFetch']['next']);
+
+        // A step of the old run does nothing
+        $this->assertSame(['next' => null], $widget->onFetchStep()['matomoFetch']);
+        Http::assertSentCount(5);
+    }
+
+    public function testFetchNowEndsIfMatomoDoesNotAnswer(): void
+    {
+        $widget = $this->startableWidget(static function () {
+            throw new \Illuminate\Http\Client\ConnectionException('gone');
+        });
+        $this->postData(['run' => $widget->onStartFetch()['matomoFetch']['id']]);
+
+        $this->assertNull($widget->onFetchStep()['matomoFetch']['next']);
+        $this->assertFalse(\Cache::has('renick_matomo_fetching_pages'));
+    }
+
+    private function startableWidget(?\Closure $matomo = null)
+    {
+        \Cache::flush();
+        \File::deleteDirectory(storage_path('temp/renick-matomo-fetch'));
         $pages = [['label' => 'a', 'nb_hits' => 5, 'nb_visits' => 4, 'url' => 'https://site.example.invalid/a']];
         $month = array_key_last(array_flip(PageNumbers::monthsBetween(...array_map(static fn ($day) => $day->toDateString(), PageNumbers::ranges()['months']))));
-        Http::fake(['*' => self::matomo([$pages, $pages, $pages, [$month => $pages]])]);
+        Http::fake(['*' => $matomo ?? self::matomo([$pages, $pages, $pages, [$month => $pages]])]);
         $this->login(['renick.matomo.permissions.manage_settings']);
-        $widget = $this->form()->getFormWidget('_page_numbers');
 
-        $html = implode('', $widget->onFetchPageNumbers());
-        $this->assertSame(4, PageNumber::count());
-        $this->assertStringContainsString('last 12 months', $html);
-        $this->assertStringContainsString('single months', $html);
-
-        $widget->onFetchPageNumbers();
-        Http::assertSentCount(15);
+        return $this->form()->getFormWidget('_page_numbers');
     }
 }
