@@ -184,7 +184,6 @@
             'visits' => 'Visits',
             'actions' => 'Actions',
             'pageviews' => 'Views',
-            'unique_pageviews' => 'Unique views',
         ],
     ],
 ];

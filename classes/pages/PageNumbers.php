@@ -118,19 +118,11 @@ final class PageNumbers
     public function find(array $pages, bool $withMonths = false): array
     {
         $client = MatomoClient::fromSettings();
-        $fetches = $client->isComplete() ? $this->fetches($client) : null;
-        if (!$withMonths) {
-            unset($fetches[self::MONTHS]);
-        }
-        $rows = [];
-
-        $hashes = array_map(static fn (PageAddress $address) => $address->pathHash(), array_merge([], ...array_values($pages)));
-        if ($fetches && $hashes) {
-            $rows = PageNumber::whereIn('path_hash', array_values(array_unique($hashes)))
-                ->when(!$withMonths, static fn ($query) => $query->where('period', 'not like', self::MONTH_PATTERN))
-                // Plain rows: models take several times as long for a list with many records
-                ->toBase()->get(['id', 'period', 'host', 'path_hash', 'views', 'visits'])->groupBy('path_hash')->all();
-        }
+        $hashes = array_values(array_unique(array_map(
+            static fn (PageAddress $address) => $address->pathHash(),
+            array_merge([], ...array_values($pages))
+        )));
+        [$fetches, $rows] = $client->isComplete() ? $this->read($client, $hashes, $withMonths) : [null, []];
 
         $own = OwnHosts::all();
 
@@ -143,7 +135,8 @@ final class PageNumbers
                         // By id, because two of the addresses may be the same
                         $found[$row->period][$row->id] = $row;
                         // Under the host Matomo knows. The report is about one address, so it is the one of the page itself if possible
-                        $links[$row->period] = $links[$row->period] ?? 'https://' . $row->host . $address->original;
+                        $links[$row->period] = $links[$row->period]
+                            ?? (preg_match('#^https?://#i', $row->path) ? $row->path : 'https://' . $row->host . $address->original);
                     }
                 }
             }
@@ -154,6 +147,36 @@ final class PageNumbers
 
             return new PageVisits($client, $addresses !== [], $fetches, $numbers, $links[self::LAST_30] ?? null);
         }, $pages);
+    }
+
+    /**
+     * The numbers and the days they are for. A fetch may finish between the two queries, then both are read again.
+     *
+     * @param string[] $hashes
+     * @return array{array<string, PageFetch>, array} fetches by period, rows by hash of the path
+     */
+    private function read(MatomoClient $client, array $hashes, bool $withMonths): array
+    {
+        $versions = static fn (array $fetches) => array_map(static fn (PageFetch $fetch) => (string) $fetch->fetched_at, $fetches);
+        $fetches = $this->fetches($client);
+
+        for ($try = 1; ; $try++) {
+            $rows = !$fetches || !$hashes ? [] : PageNumber::whereIn('path_hash', $hashes)
+                ->when(!$withMonths, static fn ($query) => $query->where('period', 'not like', self::MONTH_PATTERN))
+                // Plain rows: models take several times as long for a list with many records
+                ->toBase()->get(['id', 'period', 'host', 'path_hash', 'path', 'views', 'visits'])->groupBy('path_hash')->all();
+
+            $after = $this->fetches($client);
+            if ($try === 3 || $versions($after) === $versions($fetches)) {
+                break;
+            }
+            $fetches = $after;
+        }
+        if (!$withMonths) {
+            unset($after[self::MONTHS]);
+        }
+
+        return [$after, $rows];
     }
 
     /**
@@ -191,7 +214,8 @@ final class PageNumbers
             if ($period === self::MONTHS) {
                 [$numbers, $pages] = $this->askMonths($client, $from, $to, $seconds, $deadline);
             } else {
-                $numbers = [$period => $this->sums($this->ask($client, 'range', "$from,$to", $seconds))];
+                // Only the report link needs the address as Matomo has it, and it is about the last 30 days
+                $numbers = [$period => $this->sums($this->ask($client, 'range', "$from,$to", $seconds), $period === self::LAST_30)];
                 $pages = count($numbers[$period]);
             }
 
@@ -223,10 +247,15 @@ final class PageNumbers
 
     private function noteFailure(string $period, MatomoException $exception): void
     {
-        $fetch = PageFetch::firstOrNew(['period' => $period]);
-        $fetch->tried_at = Carbon::now();
-        $fetch->error = implode(':', [$exception->reason()] + $exception->replace());
-        $fetch->save();
+        try {
+            $fetch = PageFetch::firstOrNew(['period' => $period]);
+            $fetch->tried_at = Carbon::now();
+            $fetch->error = implode(':', [$exception->reason()] + $exception->replace());
+            $fetch->save();
+        } catch (QueryException $failure) {
+            // The failure of the fetch is reported all the same
+            Log::error('[Renick.Matomo] The failure of ' . $period . ' could not be stored, SQL state ' . $failure->getCode());
+        }
     }
 
     /** @throws MatomoException */
@@ -377,11 +406,13 @@ final class PageNumbers
     /**
      * Adds up the addresses that are the same page.
      *
+     * @param bool $asMatomoHasIt keep as path the whole address of the variant with the most views
      * @return array<string, array<string, string|int>>
      */
-    private function sums(array $rows): array
+    private function sums(array $rows, bool $asMatomoHasIt = false): array
     {
         $pages = [];
+        $most = [];
 
         foreach ($rows as $row) {
             // The row for all rare pages together has no address
@@ -395,7 +426,13 @@ final class PageNumbers
                 'host' => $address->host, 'path_hash' => $address->pathHash(), 'path' => mb_substr($address->path, 0, self::PATH_LENGTH),
                 'views' => 0, 'visits' => 0,
             ];
-            $pages[$key]['views'] += max(0, (int) ($row['nb_hits'] ?? 0));
+            $views = max(0, (int) ($row['nb_hits'] ?? 0));
+            // Cut off it would be another address
+            if ($asMatomoHasIt && $views > ($most[$key] ?? -1) && preg_match('#^https?://#i', $row['url']) && mb_strlen($row['url']) <= self::PATH_LENGTH) {
+                $most[$key] = $views;
+                $pages[$key]['path'] = $row['url'];
+            }
+            $pages[$key]['views'] += $views;
             $pages[$key]['visits'] += max(0, (int) ($row['nb_visits'] ?? 0));
         }
 

@@ -55,30 +55,52 @@ class SettingsFormTest extends MatomoTestCase
     /** Otherwise whoever may change the address could send the token to a server of his own. */
     public function testTheTokenStaysWithItsServer(): void
     {
-        $saved = function (string $address, array $post = []) {
-            // The form writes what was posted into the model
-            SettingsHelper::persist(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 7, 'auth_token' => 'dummy-token']);
-
-            return $this->savedToken($post + ['auth_token' => '', 'remote_url' => $address]);
-        };
         foreach (['https://matomo.example.invalid', 'https://MATOMO.example.invalid/stats/', ''] as $address) {
-            $this->assertSame('dummy-token', $saved($address), $address);
+            [$error, , $token] = $this->save(['auth_token' => '', 'remote_url' => $address]);
+            $this->assertSame([null, 'dummy-token'], [$error, $token], $address);
         }
         foreach (['https://other.example.invalid/', 'http://matomo.example.invalid/', 'https://matomo.example.invalid:8443/', 'https://matomo.example.invalid@other.example.invalid/'] as $address) {
-            try {
-                $saved($address);
-                $this->fail($address);
-            } catch (\ValidationException $exception) {
-                $this->assertStringContainsString('another server', $exception->getMessage());
-            }
-            $this->assertSame('typed-again', $saved($address, ['auth_token' => 'typed-again']));
-            $this->assertSame('', $saved($address, ['auth_token_remove' => '1']));
+            [$error, , $token] = $this->save(['auth_token' => '', 'remote_url' => $address]);
+            $this->assertStringContainsString('another server', (string) $error, $address);
+            $this->assertSame('dummy-token', $token);
+        }
+    }
+
+    /** The save button of the settings page. October asks a widget for its value only if the request has the field. */
+    private function save(array $post): array
+    {
+        SettingsHelper::persist(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 7, 'auth_token' => 'dummy-token']);
+        $this->postData(['Settings' => $post]);
+        $user = new \Backend\Models\User();
+        $user->forceFill(['login' => 'tester', 'email' => 'tester@example.invalid', 'is_activated' => true, 'is_superuser' => true]);
+        \BackendAuth::setUser($user);
+
+        $error = null;
+        try {
+            (new \System\Controllers\Settings())->update_onSave('renick', 'matomo', 'settings');
+        } catch (\ValidationException $exception) {
+            $error = $exception->getMessage();
+        }
+        Settings::clearInternalCache();
+        $stored = Settings::instance();
+
+        return [$error, (string) $stored->remote_url, (string) $stored->auth_token];
+    }
+
+    public function testSavingWithoutTheTokenFieldDoesNotMoveTheToken(): void
+    {
+        $old = 'https://matomo.example.invalid/';
+        $new = 'https://other.example.invalid/';
+
+        foreach ([[], ['auth_token' => null], ['auth_token' => '']] as $token) {
+            [$error, $address, $stored] = $this->save($token + ['remote_url' => $new, 'matomo_site_id' => 7]);
+            $this->assertStringContainsString('another server', (string) $error, json_encode($token));
+            $this->assertSame([$old, 'dummy-token'], [$address, $stored]);
         }
 
-        // Nor in two steps
-        SettingsHelper::persist(['remote_url' => '', 'matomo_site_id' => 7, 'auth_token' => 'dummy-token']);
-        $this->expectException(\ValidationException::class);
-        $this->savedToken(['auth_token' => '', 'remote_url' => 'https://other.example.invalid/']);
+        $this->assertSame([null, $new, ''], $this->save(['remote_url' => $new, 'auth_token_remove' => '1']));
+        $this->assertSame([null, $new, 'typed'], $this->save(['remote_url' => $new, 'auth_token' => 'typed']));
+        $this->assertSame([null, $old, 'dummy-token'], $this->save(['remote_url' => $old, 'matomo_site_id' => 8]));
     }
 
     public function testFetchNowNeedsThePermission(): void

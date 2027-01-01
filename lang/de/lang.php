@@ -183,7 +183,6 @@
             'visits' => 'Besuche',
             'actions' => 'Aktionen',
             'pageviews' => 'Aufrufe',
-            'unique_pageviews' => 'Eindeutige Aufrufe',
         ],
     ],
 ];

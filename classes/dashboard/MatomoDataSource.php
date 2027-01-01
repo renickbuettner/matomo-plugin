@@ -32,9 +32,12 @@ class MatomoDataSource extends ReportDataSourceBase
         'country' => 'UserCountry.getCountry',
     ];
 
-    /** Metric => column of Matomo. Only what can be added up, so no unique visitors and no rates. */
+    /**
+     * Metric => column of Matomo. Only what can be added up, so no unique visitors and no rates. For pages not the unique views
+     * either: a visit that saw a page with two parameters would count twice.
+     */
     private const VISIT_METRICS = ['visits' => 'nb_visits', 'actions' => 'nb_actions'];
-    private const PAGE_METRICS = ['pageviews' => 'nb_hits', 'unique_pageviews' => 'nb_visits'];
+    private const PAGE_METRICS = ['pageviews' => 'nb_hits'];
 
     public function __construct()
     {
@@ -130,8 +133,11 @@ class MatomoDataSource extends ReportDataSourceBase
                 continue;
             }
 
-            // The same page with other parameters behind the question mark is one page
-            $label = self::withoutQuery($label);
+            // The same page with other parameters behind the question mark is one page. The same path on another host is not
+            $address = self::withoutQuery((string) ($values['url'] ?? ''));
+            $label = preg_match('#^[a-z]+://([^/]+)(.*)$#is', $address, $parts)
+                ? mb_strtolower($parts[1]) . $parts[2]
+                : self::withoutQuery($label);
             $row = $this->row($label, $values, $data->metrics);
             if (isset($rows[$label])) {
                 foreach ($data->metrics as $metric) {
@@ -140,7 +146,7 @@ class MatomoDataSource extends ReportDataSourceBase
                 continue;
             }
 
-            $url = Html::safeUrl(self::withoutQuery((string) ($values['url'] ?? '')));
+            $url = Html::safeUrl($address);
             if ($url !== '') {
                 $row->oc_record_url = $url;
             }
@@ -218,8 +224,12 @@ class MatomoDataSource extends ReportDataSourceBase
         return true;
     }
 
-    private function sorted(array $rows, ReportDataOrderRule $rule): array
+    private function sorted(array $rows, ?ReportDataOrderRule $rule): array
     {
+        if ($rule === null) {
+            return $rows;
+        }
+
         $isMetric = $rule->getDataAttributeType() === ReportDataOrderRule::ATTR_TYPE_METRIC;
         $column = $isMetric ? 'oc_metric_' . $rule->getAttributeName() : 'oc_dimension';
         $direction = $rule->isAscending() ? 1 : -1;

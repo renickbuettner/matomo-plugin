@@ -346,7 +346,7 @@ class PageNumbersTest extends MatomoTestCase
 
         // The second block of rows fails, after the old ones are deleted
         $rows = array_map(static fn (int $i) => self::page("https://site.example.invalid/new/$i", 1, 1), range(1, 150));
-        \Db::statement("CREATE TRIGGER refuse BEFORE INSERT ON renick_matomo_page_numbers WHEN NEW.path = '/new/140' BEGIN SELECT RAISE(ABORT, 'full'); END");
+        \Db::statement("CREATE TRIGGER refuse BEFORE INSERT ON renick_matomo_page_numbers WHEN NEW.path = 'https://site.example.invalid/new/140' BEGIN SELECT RAISE(ABORT, 'full'); END");
         $report = $this->refresh($rows, [], [self::page('https://site.example.invalid/a', 10, 10)]);
         \Db::statement('DROP TRIGGER refuse');
 
@@ -370,13 +370,16 @@ class PageNumbersTest extends MatomoTestCase
 
     public function testTheReportIsAboutThePageUnderTheNameMatomoKnows(): void
     {
-        $this->refresh([self::page('https://www.live.example.invalid/News/A?x=1', 5, 4)], [], []);
+        $this->refresh([
+            self::page('https://www.live.example.invalid/news/a', 2, 2),
+            self::page('https://www.live.example.invalid/News/A/?x=1', 5, 4),
+        ], [], []);
         $link = Visits::forAddress('/News/A')->reportLink();
         $this->login(['renick.matomo.permissions.page_numbers']);
 
         $this->assertStringStartsWith('https://matomo.example.invalid/index.php?', $link);
         $this->assertStringContainsString('date=2026-03-01,2026-03-30', $link);
-        $this->assertStringEndsWith('&popover=RowAction$3ATransitions$3Aurl$3Ahttps$3A$2F$2Flive.example.invalid$2FNews$2FA', $link);
+        $this->assertStringEndsWith('&popover=RowAction$3ATransitions$3Aurl$3Ahttps$3A$2F$2Fwww.live.example.invalid$2FNews$2FA$2F$3Fx$3D1', $link);
         $this->assertStringNotContainsString('dummy-token', $link);
         $this->assertStringContainsString('Report on this page in Matomo', Visits::render(Visits::forAddress('/News/A')));
 
@@ -386,13 +389,41 @@ class PageNumbersTest extends MatomoTestCase
         $this->assertStringContainsString('All pages in Matomo', Visits::render($unlisted));
     }
 
+    public function testAFetchThatFinishesWhileReadingIsReadAgain(): void
+    {
+        $this->refresh([self::page('https://site.example.invalid/a', 5, 4)], [], []);
+        $done = false;
+        \Db::listen(static function ($query) use (&$done) {
+            if ($done || !str_starts_with($query->sql, 'select') || !str_contains($query->sql, 'page_numbers')) {
+                return;
+            }
+            $done = true;
+            PageNumber::where('period', 'last30')->update(['views' => 9]);
+            \Db::table('renick_matomo_page_fetches')->where('period', 'last30')->update(['date_to' => '2026-04-01', 'fetched_at' => '2026-04-01 03:00:00']);
+        });
+
+        $page = Visits::forAddress('/a');
+
+        $this->assertSame([9, '2026-04-01'], [$page->views(), $page->fetch()->date_to]);
+    }
+
+    public function testAFailureThatCannotBeNotedIsStillReported(): void
+    {
+        Http::fake(['*' => Http::response(['result' => 'error', 'message' => 'no'])]);
+        \Schema::drop('renick_matomo_page_fetches');
+
+        $report = (new PageNumbers())->refresh(\Renick\Matomo\Classes\MatomoClient::fromSettings(), 5);
+
+        $this->assertSame('refused', $report[PageNumbers::LAST_30]->reason());
+    }
+
     public function testVanishedPagesAreRemoved(): void
     {
         $a = [self::page('https://site.example.invalid/a', 5, 4)];
         $this->refresh($a, $a, $a);
         $this->refresh([self::page('https://site.example.invalid/b', 1, 1)], $a, $a);
 
-        $this->assertSame(['/b'], PageNumber::where('period', 'last30')->pluck('path')->all());
+        $this->assertSame(['https://site.example.invalid/b'], PageNumber::where('period', 'last30')->pluck('path')->all());
     }
 
     public function testAMissingMatomoIsAskedOnce(): void

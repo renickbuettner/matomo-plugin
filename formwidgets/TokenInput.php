@@ -12,6 +12,18 @@ class TokenInput extends FormWidgetBase
 {
     protected $defaultAlias = 'matomotoken';
 
+    /** As stored, before the form writes into the model */
+    private string $tokenBefore = '';
+    private string $addressBefore = '';
+
+    public function init()
+    {
+        $this->tokenBefore = $this->storedToken();
+        $this->addressBefore = (string) $this->model->remote_url;
+        // Not in getSaveValue(): October does not call it if the request leaves the field out
+        $this->model->bindEvent('model.beforeValidate', fn () => $this->keepTokenWithItsServer());
+    }
+
     public function render()
     {
         return $this->makePartial('token', [
@@ -21,29 +33,40 @@ class TokenInput extends FormWidgetBase
         ]);
     }
 
-    /** An empty input keeps the stored token, but only for the server it was entered for. Another one could just collect it. */
+    /** An empty input keeps the stored token. */
     public function getSaveValue($value)
     {
-        if (post(implode('.', HtmlHelper::nameToArray($this->removeName())))) {
+        if ($this->isRemoved()) {
             return '';
         }
 
         $value = is_string($value) ? trim($value) : '';
 
-        if ($value === '' && $this->storedToken() !== '' && $this->isForAnotherServer()) {
-            throw new ValidationException([$this->valueFrom => trans('renick.matomo::lang.backend.settings.auth_token.enter_again')]);
-        }
-
         return $value === '' ? $this->storedToken() : $value;
     }
 
-    private function isForAnotherServer(): bool
+    /** The stored token is only for the server it was entered for. Another one could just collect it. */
+    private function keepTokenWithItsServer(): void
     {
-        $address = post(implode('.', HtmlHelper::nameToArray($this->formField->arrayName . '[remote_url]')));
+        if ($this->isRemoved()) {
+            $this->model->{$this->valueFrom} = '';
+
+            return;
+        }
+
+        $typed = post(implode('.', HtmlHelper::nameToArray($this->getFieldName())));
         $server = static fn ($address) => preg_match('#^[a-z]+://[^/?\#]*#i', trim((string) $address), $match) ? mb_strtolower($match[0]) : '';
+        $now = $server($this->model->remote_url);
 
         // Without an address nothing is sent. The next one is asked about again
-        return is_string($address) && $server($address) !== '' && $server($address) !== $server($this->model->remote_url);
+        if ($this->tokenBefore !== '' && (!is_string($typed) || trim($typed) === '') && $now !== '' && $now !== $server($this->addressBefore)) {
+            throw new ValidationException([$this->valueFrom => trans('renick.matomo::lang.backend.settings.auth_token.enter_again')]);
+        }
+    }
+
+    private function isRemoved(): bool
+    {
+        return (bool) post(implode('.', HtmlHelper::nameToArray($this->removeName())));
     }
 
     private function storedToken(): string

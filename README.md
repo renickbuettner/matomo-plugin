@@ -163,7 +163,7 @@ of a dashboard ask Matomo together, not one after the other. OctoberCMS 4.4 also
 
 - the data source *Matomo* (`Renick\Matomo\Classes\Dashboard\MatomoDataSource`) for charts, tables and indicators, with
   the range of dates of the dashboard. Dimensions: `date`, `page`, `referrer_type`, `campaign`, `device`, `browser`,
-  `country`. Metrics: `visits` and `actions`, for pages `pageviews` and `unique_pageviews`.
+  `country`. Metrics: `visits` and `actions`, for pages `pageviews`.
 - a ready-made dashboard *Matomo*, as soon as address, token and site id are set.
 
 Widgets load after the page. Reports are kept for ten minutes, failures for one minute. If only the comparison with the period before

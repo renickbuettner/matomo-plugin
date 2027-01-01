@@ -73,10 +73,40 @@ class DataSourceTest extends MatomoTestCase
         $result = $this->fetch('page', ['pageviews'], ['limit' => 2]);
         $rows = array_map(static fn ($row) => (array) $row, $result->getRows());
 
-        $this->assertSame([['/a', 8], ['/b', 5]], array_map(static fn ($row) => [$row['oc_dimension'], (int) $row['oc_metric_pageviews']], $rows));
+        $this->assertSame([['site.example.invalid/a', 8], ['/b', 5]], array_map(static fn ($row) => [$row['oc_dimension'], (int) $row['oc_metric_pageviews']], $rows));
         $this->assertSame('https://site.example.invalid/a', $rows[0]['oc_record_url']);
         $this->assertEmpty($rows[1]['oc_record_url'] ?? null, 'only web addresses become links');
         $this->assertSame(14, $result->getMetricTotals()['pageviews'] ?? null, 'the sum is about all pages');
+    }
+
+    public function testTheSamePathOnTwoHostsIsTwoPages(): void
+    {
+        Http::fake(['*' => Http::response([
+            ['label' => '/news', 'nb_hits' => 4, 'url' => 'https://one.example.invalid/news'],
+            ['label' => '/news', 'nb_hits' => 3, 'url' => 'https://Two.example.invalid/news?x=1'],
+            ['label' => '/news', 'nb_hits' => 2, 'url' => 'http://two.example.invalid/news'],
+        ])]);
+        $rows = array_map(static fn ($row) => (array) $row, $this->fetch('page', ['pageviews'])->getRows());
+
+        $this->assertSame(
+            [['two.example.invalid/news', 5], ['one.example.invalid/news', 4]],
+            array_map(static fn ($row) => [$row['oc_dimension'], (int) $row['oc_metric_pageviews']], $rows)
+        );
+    }
+
+    public function testUniqueViewsAreNotAddedUp(): void
+    {
+        $page = \Dashboard\Classes\ReportDimension::findDimensionByCode((new MatomoDataSource())->getAvailableDimensions(), 'page');
+
+        $this->assertSame(['pageviews'], array_values(array_map(static fn ($metric) => $metric->getCode(), $page->getAvailableMetrics())));
+    }
+
+    public function testWithoutAnOrderTheRowsStayAsTheyCome(): void
+    {
+        Http::fake(['*' => Http::response([['label' => 'b', 'nb_visits' => 1], ['label' => 'a', 'nb_visits' => 2]])]);
+        $rows = $this->fetch('device', ['visits'], ['orderRule' => null])->getRows();
+
+        $this->assertSame(['b', 'a'], array_map(static fn ($row) => ((object) $row)->oc_dimension, array_values($rows)));
     }
 
     public function testAMissingMatomoIsAnErrorOfTheWidgetOnly(): void

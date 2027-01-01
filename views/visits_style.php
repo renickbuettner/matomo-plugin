@@ -45,9 +45,11 @@
 .matomo-visits-number { position: absolute; bottom: calc(max(var(--height), 3px) + 3px); left: 50%; transform: translateX(-50%); font-weight: 600; white-space: nowrap; text-shadow: 0 0 2px var(--matomo-bg), 0 0 2px var(--matomo-bg), 0 0 3px var(--matomo-bg), 0 0 3px var(--matomo-bg); }
 .is-lifted .matomo-visits-number { bottom: calc(100% + 18px); }
 .matomo-visits-name { position: absolute; bottom: calc(100% + 3px); left: 50%; z-index: 2; padding: 4px 8px; border-radius: 4px; transform: translateX(-50%); background: var(--bs-emphasis-color, #333); color: var(--matomo-bg); white-space: nowrap; clip-path: inset(50%); pointer-events: none; }
+/* The pointer may move onto it, for a screen magnifier. The second rule closes the gap to the bar */
+.matomo-visits-name::after { content: ""; position: absolute; top: 100%; right: 0; left: 0; height: 4px; }
 .matomo-visits-bars li:nth-child(-n+3) .matomo-visits-name { left: 0; transform: none; }
 .matomo-visits-bars li:nth-last-child(-n+3) .matomo-visits-name { right: 0; left: auto; transform: none; }
-.matomo-visits-bars li:hover .matomo-visits-name, .matomo-visits-bars li:focus .matomo-visits-name { clip-path: none; }
+.matomo-visits-bars li:hover .matomo-visits-name, .matomo-visits-bars li:focus .matomo-visits-name { clip-path: none; pointer-events: auto; }
 .matomo-visits-bars li:hover .matomo-visits-plot, .matomo-visits-bars li:focus .matomo-visits-plot { background: var(--matomo-hover); }
 .matomo-visits-bars li:focus-visible .matomo-visits-plot { outline: 2px solid var(--matomo-bar); }
 .matomo-visits-month { display: block; margin-top: 4px; color: var(--matomo-muted); }

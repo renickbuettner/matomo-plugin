@@ -25,6 +25,7 @@ return new class extends Migration {
             // Not unique together with the path: MariaDB takes "a.com" and "á.com" for the same text, PHP does not
             $table->string('host', 190);
             $table->string('path_hash', 40);
+            // For the last 30 days the whole address as Matomo has it, for the report link
             $table->text('path');
             $table->unsignedBigInteger('views');
             $table->unsignedBigInteger('visits');
