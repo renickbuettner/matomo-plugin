@@ -136,10 +136,7 @@ class Plugin extends PluginBase
     /** Asked for by the dashboard of October 4.4, older versions do not know it. */
     public function registerDashboards()
     {
-        if (!Settings::instance()->report_widgets_enabled) {
-            return [];
-        }
-
+        // Widgets somebody placed stay on their dashboard, so the source has to be known without a configuration too
         return [
             'dataSources' => [
                 MatomoDataSource::class => [
@@ -147,18 +144,16 @@ class Plugin extends PluginBase
                     'permissions' => ['renick.matomo.permissions.report_widgets'],
                 ],
             ],
-            'dashboards' => [
-                'matomo' => '$/renick/matomo/dashboards/matomo.yaml',
-            ],
+            // The ready-made dashboard would only show errors before that
+            'dashboards' => Settings::instance()->report_widgets_enabled
+                ? ['matomo' => '$/renick/matomo/dashboards/matomo.yaml']
+                : [],
         ];
     }
 
     public function registerReportWidgets()
     {
-        if (!Settings::instance()->report_widgets_enabled) {
-            return [];
-        }
-
+        // Also without a configuration: October 4 logs an error for every placed widget that is not registered
         return [
             TrafficOverview::class => [
                 'label'       => 'renick.matomo::lang.report_widgets.traffic.label',

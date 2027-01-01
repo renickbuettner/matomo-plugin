@@ -76,6 +76,19 @@ class WidgetsTest extends MatomoTestCase
         $this->assertCount(4, array_unique($aliases));
     }
 
+    /** @dataProvider widgetClasses */
+    #[\PHPUnit\Framework\Attributes\DataProvider('widgetClasses')]
+    public function testAPlacedWidgetWithoutTokenSaysThatMatomoIsNotSetUp(string $class, string ...$unused): void
+    {
+        SettingsHelper::set(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 7]);
+        Http::fake();
+
+        $html = $this->widget($class, ['title' => 'Mine'])->render();
+
+        $this->assertStringContainsString(e(trans('renick.matomo::lang.visits.not_set_up')), $html);
+        Http::assertNothingSent();
+    }
+
     public function testTrafficOverviewRendersTheVisitsDataset(): void
     {
         Http::fake(['*' => Http::response(['2026-10-01' => 5, '2026-10-02' => 8])]);

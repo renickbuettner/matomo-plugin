@@ -27,7 +27,9 @@ trait WidgetTitle
         if (!$e instanceof MatomoException) {
             Log::warning('[Renick.Matomo] ' . get_class($e) . ' in ' . basename($e->getFile()) . ':' . $e->getLine());
         }
-        $this->vars['error'] = trans('renick.matomo::lang.report_widgets.load_error');
+        $this->vars['error'] = $e instanceof MatomoException && $e->reason() === 'not_set_up'
+            ? trans('renick.matomo::lang.visits.not_set_up')
+            : trans('renick.matomo::lang.report_widgets.load_error');
     }
 
     private function langOr(string $key, string $fallback): string

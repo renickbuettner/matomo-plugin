@@ -155,7 +155,7 @@ php artisan renick:matomo:fetch-pages
 
 ## Dashboard
 
-The four report widgets work on every supported version. OctoberCMS 4.4 also gets:
+The four report widgets work on every supported version. Without a complete configuration they say that Matomo is not set up. OctoberCMS 4.4 also gets:
 
 - the data source *Matomo* (`Renick\Matomo\Classes\Dashboard\MatomoDataSource`) for charts, tables and indicators, with
   the range of dates of the dashboard. Dimensions: `date`, `page`, `referrer_type`, `campaign`, `device`, `browser`,

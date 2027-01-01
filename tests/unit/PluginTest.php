@@ -69,16 +69,21 @@ class PluginTest extends MatomoTestCase
         $this->assertSame([], $this->plugin()->registerNavigation());
     }
 
-    public function testReportWidgetsAreNotRegisteredWithoutConfiguration(): void
+    public function testReportWidgetsStayRegisteredWithoutConfiguration(): void
     {
-        $this->assertSame([], $this->plugin()->registerReportWidgets());
+        // Placed widgets would otherwise be unknown to October
+        $this->assertCount(4, $this->plugin()->registerReportWidgets());
     }
 
-    public function testReportWidgetsAreNotRegisteredWithoutAuthToken(): void
+    public function testTheReadyMadeDashboardNeedsAConfiguration(): void
     {
-        SettingsHelper::set(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 1]);
+        $without = $this->plugin()->registerDashboards();
+        $this->assertSame([], $without['dashboards']);
+        $this->assertNotEmpty($without['dataSources']);
 
-        $this->assertSame([], $this->plugin()->registerReportWidgets());
+        SettingsHelper::set(['remote_url' => 'https://matomo.example.invalid/', 'matomo_site_id' => 1, 'auth_token' => 'abc']);
+
+        $this->assertArrayHasKey('matomo', $this->plugin()->registerDashboards()['dashboards']);
     }
 
     public function testReportWidgetsAreRegisteredWithCompleteConfiguration(): void

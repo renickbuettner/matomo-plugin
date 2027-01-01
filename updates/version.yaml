@@ -27,4 +27,5 @@
   - 'Fixed: cached reports belonged to the wrong address, site or period after a change'
   - 'Fixed: the components print no script without an address'
   - 'Changed: the settings form never shows the stored token, and asks for it again if the address leads to another server'
+  - 'Fixed: October 4 logged an error for every placed widget once the settings were incomplete, the widgets now say so'
   - create_page_numbers.php
