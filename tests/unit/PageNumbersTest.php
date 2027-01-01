@@ -438,6 +438,20 @@ class PageNumbersTest extends MatomoTestCase
         $this->assertSame(0, PageFetch::count(), 'nothing to note either');
     }
 
+    /** Another run may have taken the lock and released it again, its numbers are newer. */
+    public function testAnExpiredLockIsNotTakenAgain(): void
+    {
+        Http::fake(['*' => Http::response([self::page('https://site.example.invalid/a', 5, 4)])]);
+        // Gone right after the first period is stored
+        \Event::listen(\Illuminate\Database\Events\TransactionCommitted::class, static fn () => \Db::transactionLevel() || \Cache::forget('renick_matomo_fetching_pages'));
+
+        $report = (new PageNumbers())->refresh(MatomoClient::fromSettings(), 5);
+
+        Http::assertSentCount(1);
+        $this->assertSame('busy', $report['before30']->reason());
+        $this->assertFalse(\Cache::has('renick_matomo_fetching_pages'));
+    }
+
     public function testTheLockLostBetweenTwoPeriodsIsReported(): void
     {
         $answer = [self::page('https://site.example.invalid/a', 5, 4)];

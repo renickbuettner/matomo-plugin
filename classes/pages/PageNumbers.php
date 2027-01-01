@@ -122,16 +122,10 @@ final class PageNumbers
         return self::guarded(static fn () => Cache::add(self::LOCK, $owner, $seconds));
     }
 
-    /** Extends the lock of this run. False: it ran out and another run has it now */
+    /** Extends the lock of this run. False: it ran out. It is not taken again, another run may have come and gone */
     private static function renew(string $owner, int $seconds): bool
     {
-        return self::guarded(static function () use ($owner, $seconds) {
-            if (Cache::add(self::LOCK, $owner, $seconds)) {
-                return true;
-            }
-
-            return Cache::get(self::LOCK) === $owner && Cache::put(self::LOCK, $owner, $seconds);
-        });
+        return self::guarded(static fn () => Cache::get(self::LOCK) === $owner && Cache::put(self::LOCK, $owner, $seconds));
     }
 
     /** False: the lock is not the one of this run */
